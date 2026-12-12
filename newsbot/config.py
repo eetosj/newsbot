@@ -74,8 +74,11 @@ class OllamaConfig:
     timeout_seconds: float = 120
     context_tokens: int = 16384
     think: bool = False
+    gpu_layers: int | None = None
 
     def __post_init__(self):
+        if self.gpu_layers is not None and (type(self.gpu_layers) is not int or self.gpu_layers < 0):
+            raise ValueError("ollama.gpu_layers must be a nonnegative integer")
         if type(self.think) is not bool:
             raise ValueError("ollama.think must be a boolean")
         if self.model is not None and (not isinstance(self.model, str) or not self.model.strip()):

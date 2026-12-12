@@ -332,6 +332,8 @@ class OllamaClient:
             "think": self.config.think,
             "options": {"temperature": 0, "num_ctx": self.config.context_tokens, "num_predict": 2048},
         }
+        if self.config.gpu_layers is not None:
+            payload["options"]["num_gpu"] = self.config.gpu_layers
         request = Request(self.config.base_url.rstrip("/") + "/api/chat",
                           data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                           headers={"Content-Type": "application/json"}, method="POST")

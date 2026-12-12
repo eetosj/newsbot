@@ -290,6 +290,11 @@ Use `--jobs --deliver --preview` to check the summaries and links. Run
 `--jobs --deliver` with the Discord settings loaded to send due jobs once.
 A URL already recorded as posted stays out of the queue on subsequent imports.
 
+## Compare local models
+
+See [the job classification benchmark](BENCHMARK.md) for the labeled replay,
+GPU memory controls and measured results. The benchmark never posts messages.
+
 ## Evaluate pending content
 
 Run Ollama on your machine and select an installed model using `ollama.model` in
