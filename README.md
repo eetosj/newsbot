@@ -43,6 +43,22 @@ To collect, evaluate and preview both queues without Discord access, use
 `.venv/bin/python -m newsbot.cycle --preview --database trial.sqlite3`. Use a
 separate database for trials because this command saves evaluation results.
 
+## Discord feedback
+
+React to a bot post with 👍 or 👎. The next cycle reads the [Discord message](https://docs.discord.com/developers/resources/message#get-channel-message)
+and saves current counts from everyone in that channel. The bot needs View
+Channel and Read Message History for this step. No voter IDs are stored.
+Removing a reaction changes the total on the next refresh. Ties are neutral.
+The timer checks up to 24 messages per channel per run, oldest check first,
+for 30 days after posting. A failed request keeps the last saved counts.
+
+Each queue uses its own 200 most recent rated titles. Up to three similar
+titles can help Ollama decide borderline cases. The configured topic and
+job requirements take precedence. This is inference-time context and leaves
+model weights unchanged. Only posts with confirmed message IDs can be tracked.
+For a manual refresh with the Discord environment loaded, run
+`.venv/bin/python -m newsbot.feedback` for news or add `--jobs` for jobs.
+
 ## Collect content
 
 The CLI defaults to `config.example.json`. To customize it, copy it to the

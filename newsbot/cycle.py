@@ -4,11 +4,11 @@ import argparse
 import logging
 import os
 from dataclasses import asdict
-from pathlib import Path
 
 from .collection import Collector
 from .config import load_config
-from .delivery import Delivery, DeliveryResult, DiscordSettings, eligible_items, format_message
+from .delivery import Delivery, DeliveryError, DeliveryResult, DiscordSettings, eligible_items, format_message
+from .feedback import refresh
 from .evaluation import Evaluator
 from .recency import utc_now
 from .storage import ArticleStore
@@ -18,6 +18,11 @@ logger = logging.getLogger(__name__)
 
 def run_queue(config, store, jobs, settings, *, evaluation_limit, delivery_limit, news_limit):
     label = "jobs" if jobs else "news"
+    if settings:
+        try:
+            refresh(store, settings)
+        except DeliveryError as error:
+            logger.warning("Feedback unavailable for %s, keeping saved preferences: %s", label, error)
     evaluator = Evaluator(config, store)
     failed = False
     # The collector defers new work until previously rejected items are reviewed.
@@ -62,8 +67,6 @@ def main():
         parser.error("Both job_keywords and ollama.model are required for a cycle")
     settings = {False: None, True: None}
     if not args.preview:
-        if directory := os.environ.get("CREDENTIALS_DIRECTORY"):
-            os.environ["DISCORD_BOT_TOKEN"] = (Path(directory) / "discord.token").read_text().strip()
         settings = {jobs: DiscordSettings.from_environment(jobs=jobs) for jobs in settings}
         # Fetch workers should never inherit the Discord token.
         os.environ.pop("DISCORD_BOT_TOKEN", None)

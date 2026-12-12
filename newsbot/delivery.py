@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import timedelta, timezone
 from http.client import HTTPException
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -64,7 +65,10 @@ class DiscordSettings:
     def from_environment(cls, *, jobs: bool = False):
         news_id = os.environ.get("DISCORD_NEWS_CHANNEL_ID", "")
         jobs_id = os.environ.get("DISCORD_JOBS_CHANNEL_ID", "")
-        settings = cls(os.environ.get("DISCORD_BOT_TOKEN", ""), jobs_id if jobs else news_id, jobs)
+        token = os.environ.get("DISCORD_BOT_TOKEN", "")
+        if directory := os.environ.get("CREDENTIALS_DIRECTORY"):
+            token = (Path(directory) / "discord.token").read_text().strip()
+        settings = cls(token, jobs_id if jobs else news_id, jobs)
         if jobs:
             if not _snowflake(news_id):
                 raise ValueError("Set DISCORD_NEWS_CHANNEL_ID to verify the jobs channel is separate")
@@ -153,6 +157,23 @@ class DiscordClient:
             data=json.dumps(payload, ensure_ascii=False).encode(), method="POST",
             headers={"Authorization": "Bot " + self.settings.token,
                      "Content-Type": "application/json", "User-Agent": "newsbot (personal bot)"})
+        data, wait = self._message_response(request)
+        return SendReceipt(data["id"], wait)
+
+    def reactions(self, message_id: str) -> tuple[list[dict] | None, float]:
+        if not _snowflake(message_id):
+            raise DeliverySetupError("Invalid message ID")
+        request = Request(
+            f"https://discord.com/api/v10/channels/{self.settings.channel_id}/messages/{message_id}",
+            headers={"Authorization": "Bot " + self.settings.token, "User-Agent": "newsbot (personal bot)"})
+        data, wait = self._message_response(request)
+        if data is None:
+            return None, wait
+        if data["id"] != message_id or not isinstance(data.get("reactions", []), list):
+            raise DeliverySetupError("Discord returned unexpected reaction data")
+        return data.get("reactions", []), wait
+
+    def _message_response(self, request: Request) -> tuple[dict | None, float]:
         try:
             with _open(request) as response:
                 status = response.status
@@ -172,6 +193,14 @@ class DiscordClient:
                 # Missing/malformed rate metadata gets a conservative saved break.
                 raise RateLimited("Discord rate limit", retry_after=wait or COOLDOWN_SECONDS) from None
             code = error.code
+            if code == 404 and request.get_method() == "GET":
+                try:
+                    if json.loads(error.read(10000)).get("code") == 10008:
+                        return None, _rate_wait(error.headers)
+                except (ValueError, AttributeError, OSError, HTTPException):
+                    pass
+                finally:
+                    error.close()
             error.close()
             if code >= 500:
                 raise RetryableDeliveryError(f"Discord server error (HTTP {code})") from None
@@ -192,7 +221,7 @@ class DiscordClient:
         if (not isinstance(data, dict) or not _snowflake(data.get("id"))
                 or data.get("channel_id") != self.settings.channel_id):
             raise DeliverySetupError("Discord response lacks a matching message confirmation")
-        return SendReceipt(data["id"], _rate_wait(headers))
+        return data, _rate_wait(headers)
 
 
 @dataclass
@@ -282,7 +311,8 @@ class Delivery:
                     result.errors += 1
                     result.paused = True
                     return result
-                self.store.mark_posted(article.url, at=self.clock())
+                self.store.mark_posted(article.url, at=self.clock(), channel_id=self.settings.channel_id,
+                                       message_id=receipt.message_id)
                 result.posted += 1
                 logger.info("Posted %s (Discord message %s)", article.url, receipt.message_id)
                 if receipt.retry_after:

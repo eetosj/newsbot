@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from .config import CollectionConfig
 from .keywords import excluded_title
 from .ollama import ModelError, OllamaClient, OllamaUnavailable
+from .preferences import preference
 from .recency import exclusion_reason, utc_now
 from .storage import ArticleStore
 
@@ -44,6 +45,7 @@ class Evaluator:
         if not groups:
             raise ValueError("Configure job_keywords before evaluating jobs")
         pending = self.store.pending(now=now, jobs=jobs, limit=limit)
+        feedback = self.store.feedback(jobs=jobs)
         for article in pending:
             result.examined += 1
             cooldown_until = now + timedelta(hours=self.config.evaluation.rejection_cooldown_hours)
@@ -65,7 +67,11 @@ class Evaluator:
                     logger.info("Rejected %s: %s", article.url, reason)
                     continue
             try:
-                decision = self.client.evaluate(article, groups)
+                examples = preference(article, feedback).examples
+                if examples:
+                    decision = self.client.evaluate(article, groups, examples=examples)
+                else:
+                    decision = self.client.evaluate(article, groups)
                 summary = decision.summary
                 summary_omitted = False
                 if not decision.rejected and summary is not None:

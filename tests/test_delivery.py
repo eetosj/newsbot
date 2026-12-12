@@ -237,6 +237,7 @@ class DeliveryFlowTests(unittest.TestCase):
         self.store = ArticleStore(self.path)
         self.queue("new-arrival")
         self.client.send.reset_mock(side_effect=True)
+        self.client.send.side_effect = [SendReceipt(str(i)) for i in range(10, 13)]
         self.assertTrue(self.delivery().deliver_ready().paused)
         self.client.send.assert_not_called()
         self.now = deadline

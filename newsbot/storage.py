@@ -93,6 +93,18 @@ class ArticleStore:
                 )
             """)
 
+            self._connection.execute("""
+                CREATE TABLE IF NOT EXISTS discord_messages (
+                    url TEXT PRIMARY KEY NOT NULL REFERENCES articles(url),
+                    channel_id TEXT NOT NULL,
+                    message_id TEXT NOT NULL UNIQUE,
+                    upvotes INTEGER NOT NULL DEFAULT 0 CHECK(upvotes >= 0),
+                    downvotes INTEGER NOT NULL DEFAULT 0 CHECK(downvotes >= 0),
+                    checked_at TEXT,
+                    deleted INTEGER NOT NULL DEFAULT 0
+                )
+            """)
+
     def _create_table(self, name: str) -> None:
         # Names are fixed internal constants, never supplied by configuration.
         self._connection.execute(f"""
@@ -248,13 +260,48 @@ class ArticleStore:
         ).fetchone()
         return datetime.fromisoformat(row[0]) if row else None
 
-    def mark_posted(self, url: str, *, at: datetime | None = None) -> None:
-        """Caller must invoke this only after Discord confirms successful delivery."""
-        self._transition("""
-            UPDATE articles SET status = 'posted', posted_at = ?,
-                next_delivery_attempt = NULL
-            WHERE url = ? AND status = 'ready'
-        """, (_now(at), url), url, ArticleStatus.READY)
+    def mark_posted(self, url: str, *, at: datetime | None = None,
+                    channel_id: str | None = None, message_id: str | None = None) -> None:
+        """Commit the confirmed receipt and queue transition together."""
+        if (channel_id is None) != (message_id is None):
+            raise ValueError("Both channel and message ID are required")
+        with self._connection:
+            changed = self._connection.execute("""
+                UPDATE articles SET status = 'posted', posted_at = ?, next_delivery_attempt = NULL
+                WHERE url = ? AND status = 'ready'
+            """, (_now(at), url))
+            if changed.rowcount != 1:
+                if self.get(url) is None:
+                    raise KeyError(url)
+                raise ValueError("Article must be ready for this operation")
+            if message_id is not None:
+                self._connection.execute("""
+                    INSERT INTO discord_messages(url, channel_id, message_id) VALUES (?, ?, ?)
+                """, (url, channel_id, message_id))
+
+    def feedback_due(self, channel_id: str, *, since: datetime, limit: int) -> list[str]:
+        rows = self._connection.execute("""
+            SELECT message_id FROM discord_messages JOIN articles USING(url)
+            WHERE channel_id = ? AND deleted = 0 AND posted_at >= ?
+            ORDER BY checked_at, posted_at DESC LIMIT ?
+        """, (channel_id, _timestamp(since), limit))
+        return [row[0] for row in rows]
+
+    def update_feedback(self, message_id: str, up: int, down: int, *, deleted: bool = False) -> None:
+        with self._connection:
+            self._connection.execute("""
+                UPDATE discord_messages SET upvotes = ?, downvotes = ?, checked_at = ?, deleted = ?
+                WHERE message_id = ?
+            """, (up, down, _now(None), deleted, message_id))
+
+    def feedback(self, *, jobs: bool) -> list[tuple[str, int, int]]:
+        rows = self._connection.execute("""
+            SELECT title, upvotes, downvotes FROM discord_messages JOIN articles USING(url)
+            WHERE (content_kind IN ('job_posting', 'job_alert')) = ?
+                AND deleted = 0 AND upvotes != downvotes
+            ORDER BY posted_at DESC LIMIT 200
+        """, (jobs,))
+        return [(row[0], row[1], row[2]) for row in rows]
 
     def _select(self, sql: str, parameters: dict, limit: int | None) -> list[Article]:
         if limit is not None:

@@ -47,7 +47,7 @@ class CycleTests(unittest.TestCase):
 
     def test_separate_delivery_caps_and_no_reposts_on_later_runs(self):
         with patch.dict(os.environ, self.env, clear=True), patch("sys.argv", self.args), \
-                patch("newsbot.delivery.DiscordClient.send", autospec=True) as send:
+                patch("newsbot.cycle.refresh"), patch("newsbot.delivery.DiscordClient.send", autospec=True) as send:
             send.side_effect = [SendReceipt(str(i)) for i in range(10, 16)]
             self.assertEqual(main(), 0)
             self.assertEqual([call.args[0].settings.channel_id for call in send.call_args_list],

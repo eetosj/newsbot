@@ -160,7 +160,7 @@ class ListingTests(unittest.TestCase):
             self.assertNotIn("private", format_message(item))
             self.assertEqual(item.content, "Espoo, Finland\nWork in ICT services.")
         client = Mock()
-        client.send.return_value = SendReceipt("999")
+        client.send.side_effect = [SendReceipt("998"), SendReceipt("999")]
         sender = Delivery(DiscordSettings("token", "20", jobs=True), self.store, client=client,
                           clock=lambda: NOW)
         self.assertEqual(sender.deliver_ready().posted, 2)
