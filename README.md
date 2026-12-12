@@ -165,6 +165,25 @@ updated `job_keywords` into it to use the same search.
   is insufficient. Editing this setting affects pending jobs and later
   evaluations. Already queued and posted messages keep their existing status.
 
+### Ranking accepted jobs
+
+Before applying delivery limits, the bot ranks eligible jobs using
+`job_ranking`. The match out of 100 is a preference score. It does not
+estimate the probability of getting hired. Ties keep their queue order.
+
+| Factor | Points | How to adjust |
+| --- | --- | --- |
+| Technical role | 15–40 | A match in the title gets the most weight, followed by a match in the summary. Edit `technical_roles`. |
+| Experience | 0–25 | `max_experience_years` defaults to two. Higher stated requirements reduce the score. Simple English and Finnish year ranges are recognized. |
+| Technologies | 0–20 | Each preferred technology in the title or summary earns 10. Mentions only in the full listing earn four each, capped at 10. Edit `technologies`. |
+| Location | 0–15 | An empty `locations` gives all Finnish locations equal weight. Add city names to favor matches. |
+| Reactions | −10 to +10 | Similar rated titles adjust the score within the 0–100 range. |
+
+The score updates at preview and delivery time. Preference weights cannot
+rescue a rejected job. Removing the `job_ranking` section leaves feedback
+and original queue order as the only ordering factors. News and research
+are ordered by reaction similarity when feedback is available.
+
 ### Customize the search
 
 To customize the search, edit these settings in your JSON file.

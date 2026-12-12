@@ -15,6 +15,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .articles import Article, ContentKind
 from .config import CollectionConfig, EvaluationConfig
+from .ranking import rank
 from .recency import exclusion_reason, utc_now
 from .storage import ArticleStore
 
@@ -82,6 +83,9 @@ def format_message(article: Article) -> str:
     alert = article.content_kind == ContentKind.JOB_ALERT
     if article.content_kind.is_job:
         parts.append(f"Job alert · {article.source}" if alert else f"Job listing · {article.source}")
+    if article.score is not None:
+        match_line = f"Job match · {article.score.total}/100"
+        parts.append(match_line)
     if article.published_at is not None:
         date = article.published_at.astimezone(timezone.utc).strftime("%Y-%m-%d")
         parts.append(f"Alert sent {date} UTC" if alert else date)
@@ -94,6 +98,9 @@ def format_message(article: Article) -> str:
         parts.append(article.delivery_notice)
     parts.append(article.url)
     content = "\n\n".join(part for part in parts if part)
+    if article.score is not None and len(content.encode("utf-16-le")) // 2 > 2000:
+        parts.remove(match_line)
+        content = "\n\n".join(part for part in parts if part)
     # Conservative UTF-16 count also covers Discord clients' handling of emoji.
     if len(content.encode("utf-16-le")) // 2 > 2000:
         raise DeliverySetupError("Message exceeds Discord's 2000-character limit; remains queued")
@@ -247,7 +254,8 @@ def eligible_items(store: ArticleStore, config: CollectionConfig | None, result:
             logger.info("Skipping %s: %s", article.url, reason)
             continue
         items.append(article)
-    return items[:limit]
+    ranking = config.job_ranking if jobs and config else None
+    return rank(items, store.feedback(jobs=jobs), ranking)[:limit]
 
 
 class Delivery:

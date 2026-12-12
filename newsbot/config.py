@@ -100,6 +100,24 @@ class HttpConfig:
 
 
 @dataclass(frozen=True)
+class JobRankingConfig:
+    technical_roles: tuple[str, ...] = ()
+    technologies: tuple[str, ...] = ()
+    locations: tuple[str, ...] = ()
+    max_experience_years: int = 2
+
+    def __post_init__(self):
+        for key in ("technical_roles", "technologies", "locations"):
+            values = getattr(self, key)
+            if not isinstance(values, (tuple, list)) or not all(
+                    isinstance(v, str) and v.strip() for v in values):
+                raise ValueError(f"job_ranking.{key} must list nonempty phrases")
+            object.__setattr__(self, key, tuple(dict.fromkeys(v.strip() for v in values)))
+        if type(self.max_experience_years) is not int or self.max_experience_years < 0:
+            raise ValueError("job_ranking.max_experience_years must be a nonnegative integer")
+
+
+@dataclass(frozen=True)
 class CollectionConfig:
     sources: tuple[FeedSource, ...]
     keywords: dict[str, list[str]]
@@ -110,6 +128,7 @@ class CollectionConfig:
     job_title_groups: tuple[str, ...] = ()
     job_excluded_titles: tuple[str, ...] = ()
     job_focus: str | None = None
+    job_ranking: JobRankingConfig | None = None
 
 
 def _keyword_groups(keywords, name: str) -> dict[str, list[str]]:
@@ -154,6 +173,9 @@ def load_config(path: str | Path) -> CollectionConfig:
     focus = data.get("job_focus")
     if focus is not None and (not isinstance(focus, str) or not focus.strip()):
         raise ValueError("job_focus must be a nonempty description of the desired work")
+    ranking = data.get("job_ranking")
+    if ranking is not None and not isinstance(ranking, dict):
+        raise ValueError("job_ranking must be an object")
     evaluation = data.get("evaluation", {})
     ollama = data.get("ollama", {})
     http = data.get("http", {})
@@ -161,4 +183,5 @@ def load_config(path: str | Path) -> CollectionConfig:
         raise ValueError("evaluation, ollama, and http must be objects")
     return CollectionConfig(feeds, keywords, EvaluationConfig(**evaluation), OllamaConfig(**ollama),
                             HttpConfig(**http), job_keywords=job_keywords, job_title_groups=tuple(title_groups),
-                            job_excluded_titles=tuple(excluded), job_focus=focus)
+                            job_excluded_titles=tuple(excluded), job_focus=focus,
+                            job_ranking=JobRankingConfig(**ranking) if ranking is not None else None)

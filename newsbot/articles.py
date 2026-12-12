@@ -29,6 +29,19 @@ class ContentKind(StrEnum):
 
 
 @dataclass(frozen=True)
+class JobScore:
+    technical: int
+    experience: int
+    stack: int
+    location: int
+    reactions: int
+
+    @property
+    def total(self) -> int:
+        return max(0, min(100, self.technical + self.experience + self.stack + self.location + self.reactions))
+
+
+@dataclass(frozen=True)
 class Article:
     url: str
     title: str
@@ -44,6 +57,8 @@ class Article:
     content_kind: ContentKind = ContentKind.FULL_ARTICLE
     summary_omitted: bool = False
     application_deadline: datetime | None = None
+    # Recomputed when selecting deliveries so changes to preferences take effect.
+    score: JobScore | None = None
 
     @property
     def delivery_notice(self) -> str | None:

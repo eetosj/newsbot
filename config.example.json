@@ -17,6 +17,22 @@
     "kunnossapidon harjoittelija", "huoltoinsinööri"
   ],
   "job_focus": "Choose junior roles and internships where the main work is software development or QA, data analysis or engineering, AI, cybersecurity, cloud or systems administration. Include low-level software, firmware, drivers and embedded programming even when testing on real hardware. Include infrastructure automation and manual software QA. Reject maintenance and field service roles, equipment installation or repair, assembly, server racking, cabling and facilities work. Occasional scripting cannot qualify a physical job. Reject procurement, sales, accounting, legal, design and project or product coordination when technical work is incidental.",
+  "job_ranking": {
+    "technical_roles": [
+      "software", "developer", "firmware", "embedded", "kernel", "device drivers", "QA",
+      "data scientist", "data analyst", "data engineer", "cybersecurity", "DevOps", "cloud engineer",
+      "machine learning", "data science", "systems administration", "test automation",
+      "juniorikehittäjä", "ohjelmistokehittäjä", "junioriohjelmistokehittäjä", "sulautetut",
+      "testiautomaatio", "ohjelmistotestaaja", "tietoturva", "koneoppiminen", "data-analytiikka"
+    ],
+    "technologies": [
+      "Python", "C++", "Rust", "Java", "TypeScript", "JavaScript", "React", "Linux", "RTOS",
+      "SQL", "Golang", "AWS", "Azure", "Kubernetes", "Docker", "embedded", "firmware", "DevOps",
+      "machine learning", "test automation", "testiautomaatio", "tekoäly", "sulautetut"
+    ],
+    "max_experience_years": 2,
+    "locations": []
+  },
   "job_keywords": {
     "junior": [
       "intern", "internship", "trainee", "entry level", "entry-level", "graduate program",
