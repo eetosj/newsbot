@@ -185,7 +185,9 @@ class JobConfigurationAndDeliveryTests(unittest.TestCase):
                     DiscordClient(DiscordSettings("token", "456", jobs=jobs)).send(article)
             opened.assert_not_called()
 
-    def test_cli_preview_and_delivery_scope_with_mixed_queue(self):
+    @patch("newsbot.__main__.utc_now", return_value=NOW)
+    @patch("newsbot.delivery.utc_now", return_value=NOW)
+    def test_cli_preview_and_delivery_scope_with_mixed_queue(self, delivery_clock, preview_clock):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "test.sqlite3"
             with ArticleStore(path) as store:

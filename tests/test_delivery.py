@@ -13,6 +13,7 @@ from urllib.error import HTTPError, URLError
 
 from newsbot.__main__ import main
 from newsbot.articles import Article, ArticleStatus, ContentKind
+from newsbot.config import CollectionConfig, EvaluationConfig
 from newsbot.delivery import (Delivery, DeliverySetupError, DiscordClient, DiscordSettings,
                               RateLimited, RetryableDeliveryError, SendReceipt, format_message)
 from newsbot.storage import ArticleStore
@@ -174,6 +175,42 @@ class DeliveryFlowTests(unittest.TestCase):
         self.store.mark_ready(article.url, None if omitted else "Summary", summary_omitted=omitted)
         return article
 
+    def test_stale_missing_and_future_dates_never_consume_delivery_limit(self):
+        for key, stamp in [("stale", NOW - timedelta(days=4)), ("unknown", None),
+                           ("future", NOW + timedelta(minutes=5))]:
+            article = item(key, published_at=stamp)
+            self.store.add(article)
+            self.store.mark_ready(article.url, "Summary")
+        current = self.queue("fresh")
+        result = self.delivery().deliver_ready(limit=1)
+        self.assertEqual((result.date_excluded, result.posted), (3, 1))
+        self.assertEqual(self.client.send.call_args.args[0].url, current.url)
+        self.assertEqual(self.store.get(item("stale").url).status, ArticleStatus.READY)
+
+    def test_recheck_on_retry_at_configured_boundary(self):
+        self.queue()
+        self.now += timedelta(hours=12)
+        config = CollectionConfig((), {}, evaluation=EvaluationConfig(news_max_age_days=0.5))
+        self.client.send.side_effect = RetryableDeliveryError("Transient")
+        sender = Delivery(SETTINGS, self.store, client=self.client, config=config,
+                          clock=lambda: self.now, sleep=self.sleep)
+        with self.assertLogs("newsbot.delivery", level="WARNING"):
+            result = sender.deliver_ready()
+        self.assertEqual((result.date_excluded, result.posted), (1, 0))
+        self.client.send.assert_called_once()
+
+    def test_kind_specific_age_limits_for_research_and_jobs(self):
+        for kind in (ContentKind.RESEARCH_ABSTRACT, ContentKind.JOB_POSTING):
+            article = item(kind.value, content_kind=kind, published_at=NOW - timedelta(days=10))
+            self.store.add(article)
+            self.store.mark_ready(article.url, "Summary")
+        config = CollectionConfig((), {}, evaluation=EvaluationConfig(job_max_age_days=7))
+        self.assertEqual(self.delivery().deliver_ready().posted, 1)
+        sender = Delivery(DiscordSettings("token", "98", jobs=True), self.store, config=config,
+                          client=self.client, clock=lambda: NOW)
+        self.assertEqual(sender.deliver_ready().date_excluded, 1)
+        self.client.send.assert_called_once()
+
     def test_confirmation_precedes_posted_state(self):
         article = self.queue()
         def confirmed(saved):
@@ -286,7 +323,8 @@ class DeliveryFlowTests(unittest.TestCase):
             self.delivery().deliver_ready()
         self.assertEqual(self.store.get(article.url).status, ArticleStatus.READY)
 
-    def test_preview_needs_no_credentials_and_does_not_send_or_change_status(self):
+    @patch("newsbot.__main__.utc_now", return_value=NOW)
+    def test_preview_needs_no_credentials_and_does_not_send_or_change_status(self, clock):
         article = self.queue(omitted=True)
         args = ["newsbot", "--deliver", "--preview", "--database", str(self.path),
                 "--config", "/missing/config.json", "--limit-items", "1"]

@@ -6,7 +6,9 @@ from dataclasses import asdict, replace
 
 from .config import load_config
 from .evaluation import Evaluator
-from .delivery import Delivery, DeliveryResult, DeliverySetupError, DiscordSettings, format_message
+from .delivery import (Delivery, DeliveryResult, DeliverySetupError, DiscordSettings,
+                       eligible_items, format_message)
+from .recency import utc_now
 from .storage import ArticleStore
 
 
@@ -39,8 +41,14 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s: %(message)s",
                         datefmt="%H:%M:%S")
     try:
-        config = None if args.deliver else load_config(args.config)
-        if args.jobs and config is not None:
+        try:
+            config = load_config(args.config)
+        except FileNotFoundError:
+            if not args.preview:
+                raise
+            logging.warning("Missing preview config, using default age limits")
+            config = None
+        if args.jobs and not args.deliver:
             if not config.job_keywords:
                 raise ValueError("--jobs requires job_keywords")
             has_jobs = any(s.kind == "job" and s.enabled for s in config.sources)
@@ -59,7 +67,8 @@ def main() -> None:
         if args.deliver:
             if args.preview:
                 result = DeliveryResult()
-                for article in store.ready(jobs=args.jobs, limit=args.limit_items):
+                for article in eligible_items(store, config, result, jobs=args.jobs,
+                                              now=utc_now(), limit=args.limit_items):
                     try:
                         print(format_message(article), end="\n\n")
                         result.examined += 1
@@ -67,7 +76,7 @@ def main() -> None:
                         logging.error("Cannot preview %s: %s", article.url, error)
                         result.errors += 1
             else:
-                result = Delivery(settings, store).deliver_ready(limit=args.limit_items)
+                result = Delivery(settings, store, config=config).deliver_ready(limit=args.limit_items)
             failed = result.errors > 0
         elif args.evaluate:
             result = Evaluator(config, store).evaluate_pending(limit=args.limit_items, jobs=args.jobs)

@@ -367,8 +367,12 @@ To send one ready item:
 .venv/bin/python -m newsbot --deliver --limit-items 1
 ```
 
-Omit `--limit-items` to process all due ready items. Delivery does not load feed or
-model configuration. Messages contain title, UTC publication date, optional
+Omit `--limit-items` to process all due ready items. Delivery reads the selected config to enforce the same publication age
+limits as collection. Preview filters out stale, future and undated items
+before applying the limit. Live delivery repeats the check before each send
+and retry. Skipped records remain in SQLite. A preview with a missing file
+uses the built-in age limits and logs a warning. A live send requires a valid
+config. Messages contain title, UTC publication date, optional
 summary, optional source/omission notice, and the original link, in that order.
 Missing fields are omitted. Messages over Discord's 2000-character limit remain
 queued with an error; summaries are not silently shortened. Mentions in source

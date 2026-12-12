@@ -13,7 +13,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .articles import Article, ContentKind
-from .recency import utc_now
+from .config import CollectionConfig, EvaluationConfig
+from .recency import exclusion_reason, utc_now
 from .storage import ArticleStore
 
 
@@ -200,18 +201,35 @@ class DeliveryResult:
     posted: int = 0
     retries: int = 0
     deferred: int = 0
+    date_excluded: int = 0
     errors: int = 0
     paused: bool = False
 
 
+def eligible_items(store: ArticleStore, config: CollectionConfig | None, result: DeliveryResult,
+                   *, jobs: bool, now, limit: int | None = None) -> list[Article]:
+    """Apply the same freshness rules to preview and live sends before limiting."""
+    policy = config.evaluation if config else EvaluationConfig()
+    items = []
+    for article in store.ready(now=now, jobs=jobs):
+        reason = exclusion_reason(article.published_at, article.content_kind, policy, now=now)
+        if reason:
+            result.date_excluded += 1
+            logger.info("Skipping %s: %s", article.url, reason)
+            continue
+        items.append(article)
+    return items[:limit]
+
+
 class Delivery:
     def __init__(self, settings: DiscordSettings, store: ArticleStore, *,
-                 client=None, sleep=time.sleep, clock=utc_now):
+                 client=None, sleep=time.sleep, clock=None, config: CollectionConfig | None = None):
         self.settings = settings
         self.store = store
         self.client = client if client is not None else DiscordClient(settings)
         self.sleep = sleep
-        self.clock = clock
+        self.clock = clock or utc_now
+        self.config = config
 
     def deliver_ready(self, *, limit: int | None = None) -> DeliveryResult:
         if limit is not None and limit < 1:
@@ -222,12 +240,17 @@ class Delivery:
             logger.info("Discord delivery paused until %s", until.isoformat())
             result.paused = True
             return result
-        items = self.store.ready(now=self.clock(), jobs=self.settings.jobs, limit=limit)
+        items = eligible_items(self.store, self.config, result, now=self.clock(),
+                               jobs=self.settings.jobs, limit=limit)
+        policy = self.config.evaluation if self.config else EvaluationConfig()
         for article in items:
             result.examined += 1
             for attempt in range(len(RETRY_DELAYS) + 1):
-                if article.application_deadline and article.application_deadline <= self.clock():
-                    logger.info("Application period ended before send: %s", article.url)
+                now = self.clock()
+                reason = exclusion_reason(article.published_at, article.content_kind, policy, now=now)
+                if reason or (article.application_deadline and article.application_deadline <= now):
+                    result.date_excluded += 1
+                    logger.info("Skipping %s: %s", article.url, reason or "Application period ended")
                     break
                 try:
                     receipt = self.client.send(article)
