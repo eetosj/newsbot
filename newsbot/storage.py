@@ -175,6 +175,12 @@ class ArticleStore:
         ).fetchone()
         return _article(row) if row else None
 
+    def recent_jobs(self, since: datetime, *, posted_only: bool = False) -> list[Article]:
+        return self._select("""
+            SELECT * FROM articles WHERE content_kind IN ('job_posting', 'job_alert')
+                AND published_at >= :since AND (:posted_only = 0 OR status = 'posted')
+        """, {"since": _timestamp(since), "posted_only": posted_only}, None)
+
     def pending(self, *, now: datetime | None = None, jobs: bool = False,
                 limit: int | None = None) -> list[Article]:
         """Release expired cooldowns and prioritize reevaluations in this queue."""

@@ -21,6 +21,7 @@ import trafilatura
 
 from .articles import Article, ContentKind
 from .config import CollectionConfig, FeedSource, HttpConfig, http_url
+from .duplicates import WINDOW, same_vacancy
 from .job_boards import board_entries
 from .keywords import KeywordMatcher, excluded_title
 from .recency import exclusion_reason, utc_now
@@ -231,6 +232,7 @@ class CollectionResult:
     discovered: int = 0
     stored: int = 0
     duplicates: int = 0
+    cross_postings: int = 0
     unmatched: int = 0
     partial: int = 0
     abstracts: int = 0
@@ -383,6 +385,13 @@ class Collector:
                 and not set(self.config.job_title_groups).issubset(matcher.match(item.title))):
             result.unmatched += 1
             return
+        if kind.is_job and item.published_at:
+            for existing in self.store.recent_jobs(item.published_at - WINDOW):
+                if same_vacancy(item, existing):
+                    result.duplicates += 1
+                    result.cross_postings += 1
+                    logger.info("Skipping cross-posting %s, already have %s", item.url, existing.url)
+                    return
         if self.store.add(item):
             result.stored += 1
             result.partial += int(kind == ContentKind.PARTIAL_ARTICLE)

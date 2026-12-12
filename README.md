@@ -184,6 +184,20 @@ rescue a rejected job. Removing the `job_ranking` section leaves feedback
 and original queue order as the only ordering factors. News and research
 are ordered by reaction similarity when feedback is available.
 
+### Cross-platform duplicates
+
+The collector keeps the first matching vacancy when different sources agree
+on employer, role and a Finnish city within 30 days. It normalizes case,
+punctuation, trailing city names and company suffixes such as Oy. With no
+confirmed shared city, it requires at least 20 shared words and 90 percent
+word-set overlap. Different known cities stay separate. Public-sector
+portals without a structured employer keep URL-only deduplication.
+
+Preview and delivery also check existing queues, keeping the highest ranked
+copy and hiding matches for already posted jobs before applying the limit.
+The logs report these matches as `cross_postings`. A repost with a translated
+title or different employer branding may still appear twice.
+
 ### Customize the search
 
 To customize the search, edit these settings in your JSON file.

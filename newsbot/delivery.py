@@ -15,6 +15,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .articles import Article, ContentKind
 from .config import CollectionConfig, EvaluationConfig
+from .duplicates import WINDOW, distinct_jobs
 from .ranking import rank
 from .recency import exclusion_reason, utc_now
 from .storage import ArticleStore
@@ -238,6 +239,7 @@ class DeliveryResult:
     retries: int = 0
     deferred: int = 0
     date_excluded: int = 0
+    cross_postings: int = 0
     errors: int = 0
     paused: bool = False
 
@@ -255,7 +257,12 @@ def eligible_items(store: ArticleStore, config: CollectionConfig | None, result:
             continue
         items.append(article)
     ranking = config.job_ranking if jobs and config else None
-    return rank(items, store.feedback(jobs=jobs), ranking)[:limit]
+    ordered = rank(items, store.feedback(jobs=jobs), ranking)
+    if jobs and ordered:
+        since = min(item.published_at for item in ordered) - WINDOW
+        ordered = distinct_jobs(ordered, store.recent_jobs(since, posted_only=True))
+        result.cross_postings += len(items) - len(ordered)
+    return ordered[:limit]
 
 
 class Delivery:

@@ -55,8 +55,8 @@ The collector reads the supplied descriptions and original publication dates.
 It does not search the platforms independently. See
 [LinkedIn’s agreement](https://www.linkedin.com/legal/user-agreement) and
 [Duunitori’s terms](https://duunitori.fi/compliance/en/terms-of-service).
-Tracking variants of the same listing share one URL. A job advertised on
-two different platforms can still appear twice.
+Tracking variants of the same listing share one URL. For listings with different URLs, see the
+[cross-platform checks](README.md#cross-platform-duplicates).
 
 ## Verification on 2026-12-12
 
