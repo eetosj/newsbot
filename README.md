@@ -5,8 +5,8 @@ It filters candidates and uses a local Ollama model
 to assess relevance and check summaries against the source. SQLite saves the
 queue between commands. By default, news and research go to the news channel.
 Use [`--jobs`](#find-jobs-in-finland) at each stage for a separate jobs channel.
-Collection, evaluation and delivery each run once. Scheduling and Telegram
-alerts remain future work.
+Each command runs once. The optional [Linux timer](#automatic-delivery) runs
+the full pipeline for both channels every four hours.
 
 Requires Python 3.11 or newer. Set up a project-local environment:
 
@@ -14,6 +14,34 @@ Requires Python 3.11 or newer. Set up a project-local environment:
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
+
+## Automatic delivery
+
+On Linux with a running systemd user session, configure the [Discord
+channels](#discord-delivery), then run `bash setup-schedule.sh` from the
+checkout. It sources a trusted local `.env` when present, prompts for a token
+if necessary and checks Discord permissions without posting. It encrypts
+the token with `systemd-creds --user` under `~/.config/newsbot/`. The user
+service receives the credential at runtime. Run setup again to rotate it.
+
+The timer runs at midnight, 04:00, 08:00, noon, 16:00 and 20:00 local time.
+It catches up once after a missed run when the user session resumes.
+Systemd keeps only one instance of the service running. The service uses
+`config.example.json`, `newsbot.sqlite3` and the Python environment in this
+checkout. Keep the checkout in place and Ollama available. Each pass checks
+eight items per news feed, all jobs, up to 15 new evaluations per queue
+and up to two deliveries per channel. Priority reviews get a separate
+budget of 15. A failure in one queue leaves the other free to run.
+
+```sh
+systemctl --user list-timers newsbot.timer
+journalctl --user -u newsbot.service -n 50
+systemctl --user disable --now newsbot.timer
+```
+
+To collect, evaluate and preview both queues without Discord access, use
+`.venv/bin/python -m newsbot.cycle --preview --database trial.sqlite3`. Use a
+separate database for trials because this command saves evaluation results.
 
 ## Collect content
 
@@ -24,8 +52,7 @@ git-ignored `config.json` and pass `--config config.json` to collection and eval
 .venv/bin/python -m newsbot --config config.example.json --database newsbot.sqlite3
 ```
 
-For a short trial, add `--limit-per-source 1`. This is a one-pass collector, not a
-scheduled Discord bot yet. It stores matching candidates pending model evaluation,
+For a short trial, add `--limit-per-source 1`. The collector runs once and stores matching candidates pending model evaluation,
 and does not send external messages. Source failures are logged independently;
 the command exits with code 1 if any feed failed, even if other feeds succeeded.
 
@@ -394,8 +421,7 @@ See Discord's [rate-limit rules](https://docs.discord.com/developers/topics/rate
 and [Create Message API](https://docs.discord.com/developers/resources/message#create-message).
 
 This command runs once: it does not automatically wake up after a break. Re-run it
-after the saved deadline; scheduled recovery and Telegram alerts remain future
-work. Exit code 1 reports delivery errors; a normal rate-limit pause is not an
+after the saved deadline or let the next timer cycle retry. Exit code 1 reports delivery errors; a normal rate-limit pause is not an
 error. Previewing does not change article statuses, though opening an older
 database can migrate its schema and create the delivery-cooldown table.
 
