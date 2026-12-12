@@ -108,6 +108,8 @@ class CollectionConfig:
     http: HttpConfig = field(default_factory=HttpConfig)
     job_keywords: dict[str, list[str]] = field(default_factory=dict)
     job_title_groups: tuple[str, ...] = ()
+    job_excluded_titles: tuple[str, ...] = ()
+    job_focus: str | None = None
 
 
 def _keyword_groups(keywords, name: str) -> dict[str, list[str]]:
@@ -145,10 +147,18 @@ def load_config(path: str | Path) -> CollectionConfig:
     if not isinstance(title_groups, list) or not all(
             isinstance(key, str) and key in job_keywords for key in title_groups):
         raise ValueError("job_title_groups must list keys from job_keywords")
+    excluded = data.get("job_excluded_titles", [])
+    if not isinstance(excluded, list) or not all(
+            isinstance(term, str) and any(c.isalnum() for c in term) for term in excluded):
+        raise ValueError("job_excluded_titles must be a list of title phrases")
+    focus = data.get("job_focus")
+    if focus is not None and (not isinstance(focus, str) or not focus.strip()):
+        raise ValueError("job_focus must be a nonempty description of the desired work")
     evaluation = data.get("evaluation", {})
     ollama = data.get("ollama", {})
     http = data.get("http", {})
     if not all(isinstance(section, dict) for section in (evaluation, ollama, http)):
         raise ValueError("evaluation, ollama, and http must be objects")
     return CollectionConfig(feeds, keywords, EvaluationConfig(**evaluation), OllamaConfig(**ollama),
-                            HttpConfig(**http), job_keywords, tuple(title_groups))
+                            HttpConfig(**http), job_keywords=job_keywords, job_title_groups=tuple(title_groups),
+                            job_excluded_titles=tuple(excluded), job_focus=focus)

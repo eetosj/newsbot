@@ -6,6 +6,17 @@
     "mathematics": ["math", "maths", "matematiikka", "matematiikan", "matematiikkaa"]
   },
   "job_title_groups": ["junior"],
+  "job_excluded_titles": [
+    "data center technician", "data centre technician", "datacenter technician",
+    "datacentre technician", "field service technician", "cabling technician",
+    "maintenance technician", "maintenance mechanic", "maintenance engineer",
+    "maintenance specialist", "maintenance intern", "maintenance trainee", "maintenance worker",
+    "repair technician", "installation technician", "hardware technician",
+    "datakeskusteknikko", "konesaliteknikko", "konesaliasentaja", "tietoliikenneasentaja",
+    "huoltoasentaja", "huoltoteknikko", "kunnossapitoasentaja", "kunnossapitoteknikko",
+    "kunnossapidon harjoittelija", "huoltoinsinööri"
+  ],
+  "job_focus": "Choose junior roles and internships where the main work is software development or QA, data analysis or engineering, AI, cybersecurity, cloud or systems administration. Include low-level software, firmware, drivers and embedded programming even when testing on real hardware. Include infrastructure automation and manual software QA. Reject maintenance and field service roles, equipment installation or repair, assembly, server racking, cabling and facilities work. Occasional scripting cannot qualify a physical job. Reject procurement, sales, accounting, legal, design and project or product coordination when technical work is incidental.",
   "job_keywords": {
     "junior": [
       "intern", "internship", "trainee", "entry level", "entry-level", "graduate program",
@@ -18,13 +29,16 @@
     ],
     "technology": [
       "software", "developer", "programming", "ICT", "IT", "IT support", "test automation",
-      "data center", "computer science", "cloud engineer", "full stack", "frontend", "backend",
+      "firmware", "device driver", "device drivers", "kernel", "RTOS", "microcontroller",
+      "embedded systems", "hardware", "low-level programming", "C++", "Rust", "Linux",
+      "sulautettu", "sulautetut", "sulautettujen", "laiteohjelmisto", "laiteohjelmistot",
+      "computer science", "cloud engineer", "full stack", "frontend", "backend",
       "IT operations", "systems administration", "data engineer", "data science", "data scientist",
       "data analyst", "AI", "machine learning", "cybersecurity", "cloud", "DevOps", "embedded",
       "Python", "Java", "JavaScript", "SQL", "ohjelmistokehitys", "ohjelmistokehittäjä",
       "ohjelmointi", "sovelluskehittäjä", "tietotekniikka", "tietohallinto", "tietohallinnon",
       "juniorikehittäjä", "junioriohjelmistokehittäjä", "ohjelmistotestaaja", "peliohjelmoija",
-      "data centre", "network engineer", "hardware", "datakeskus", "pilvipalvelut", "fullstack",
+      "QA", "network engineer", "site reliability", "ohjelmistotestaus", "pilvipalvelut", "fullstack",
       "tietoturva", "tietoturvan", "testaus", "testiautomaatio", "järjestelmäasiantuntija",
       "kyberturvallisuus", "tekoäly", "koneoppiminen", "data-analytiikka"
     ]

@@ -96,6 +96,34 @@ matches because the collector applies it before filtering. If collection reports
 `deferred_for_reevaluation`, run `--jobs --evaluate` first and collect again.
 Priority reevaluations in the news queue never block job collection or vice versa.
 
+### What counts as a technical job?
+
+The default search looks at what the candidate will actually do. A hardware
+company can have both relevant programming jobs and unrelated openings.
+
+| Eligible work | Work to skip |
+| --- | --- |
+| Firmware, kernel and driver development, debugging code on real boards | Repairing devices, replacing parts, field service |
+| Automating server provisioning or managing cloud systems | Installing servers, pulling cables and maintaining facilities |
+| Testing software manually or with automation | Assembling equipment or running an occasional inventory script |
+| Data engineering, technical analysis and cybersecurity | Procurement or project coordination in an IT department |
+
+Two optional settings in [config.example.json](config.example.json) control
+this distinction. If you have a separate config, copy the settings and the
+updated `job_keywords` into it to use the same search.
+
+- `job_excluded_titles` lists whole phrases that rule out a job at collection
+  and again before evaluation. Matching ignores case, spacing and punctuation.
+  Keep phrases specific. For instance, “data center technician” leaves a
+  data center software engineer eligible. Collection reports these exclusions
+  as `title_excluded`.
+- `job_focus` describes which duties qualify. Ollama must identify a concrete
+  responsibility in the description before accepting a job. A title alone
+  is insufficient. Editing this setting affects pending jobs and later
+  evaluations. Already queued and posted messages keep their existing status.
+
+### Customize the search
+
 To customize the search, edit these settings in your JSON file.
 
 - Add RSS/Atom sources with `"kind": "job"`. The collector uses the title and
@@ -224,12 +252,16 @@ token count. Incomplete responses still remain pending.
 The selected model has been exercised locally; GPU suitability remains unverified.
 
 The local client uses Ollama's [structured-output API](https://docs.ollama.com/capabilities/structured-outputs).
-The required decision is a JSON object with exactly these fields:
+The standard decision has three fields.
 
 ```json
 {"rejected": false, "reason": "Substantial discussion of AI", "summary": "A concise summary."}
 ```
 
+- When `job_focus` is set, job postings also require `duty_quote`. For an
+  acceptance, Python checks that the quoted passage appears in the supplied
+  job description, ignoring case and whitespace. An unsupported acceptance
+  stays pending. The quote is internal and never added to Discord messages.
 - The model accepts central or substantial shared topic coverage, including
   technology legislation and social effects, and rejects incidental mentions.
   Partial news uses a more lenient

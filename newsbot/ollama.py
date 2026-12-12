@@ -47,18 +47,28 @@ class EvaluationDecision:
     summary: str | None
 
     @classmethod
-    def parse(cls, text: str, kind: ContentKind) -> "EvaluationDecision":
+    def parse(cls, text: str, kind: ContentKind, *, job_description: str | None = None) -> "EvaluationDecision":
         try:
             data = _json(text)
         except (ValueError, TypeError, RecursionError) as error:
             raise ModelError("Model decision is not valid JSON") from error
-        if not isinstance(data, dict) or set(data) != {"rejected", "reason", "summary"}:
-            raise ModelError("Model decision must contain exactly rejected, reason, and summary")
+        expected = {"rejected", "reason", "summary"}
+        if job_description is not None:
+            expected.add("duty_quote")
+        if not isinstance(data, dict) or set(data) != expected:
+            raise ModelError(f"Model decision must contain exactly {sorted(expected)}")
         if type(data["rejected"]) is not bool:
             raise ModelError("rejected must be a JSON boolean")
         reason = data["reason"]
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
             raise ModelError("reason must be a nonempty string of at most 1000 characters")
+        if job_description is not None:
+            quote = data["duty_quote"]
+            if quote is not None and (not isinstance(quote, str) or not 12 <= len(quote.strip()) <= 300):
+                raise ModelError("Invalid job duty quotation")
+            if not data["rejected"] and (quote is None or
+                    " ".join(quote.casefold().split()) not in " ".join(job_description.casefold().split())):
+                raise ModelError("Accepted job needs a verbatim duty from the description")
         summary = data["summary"]
         if data["rejected"] or kind.link_only:
             if summary is not None:
@@ -68,18 +78,16 @@ class EvaluationDecision:
         return cls(data["rejected"], " ".join(reason.split()), summary.strip() if summary else None)
 
 
-def response_schema(kind: ContentKind) -> dict:
-    return {
-        "type": "object",
-        "properties": {
-            "rejected": {"type": "boolean"},
-            "reason": {"type": "string", "minLength": 1, "maxLength": 1000},
-            "summary": ({"type": "null"} if kind.link_only else
-                        {"type": ["string", "null"], "maxLength": 1500}),
-        },
-        "required": ["rejected", "reason", "summary"],
-        "additionalProperties": False,
+def response_schema(kind: ContentKind, *, require_duty: bool = False) -> dict:
+    fields = {
+        "rejected": {"type": "boolean"},
+        "reason": {"type": "string", "minLength": 1, "maxLength": 1000},
     }
+    if require_duty:
+        fields["duty_quote"] = {"type": ["string", "null"], "minLength": 12, "maxLength": 300}
+    fields["summary"] = ({"type": "null"} if kind.link_only else
+                         {"type": ["string", "null"], "maxLength": 1500})
+    return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
 
 
 VERIFICATION_SCHEMA = {
@@ -179,31 +187,33 @@ def _summary_messages(article: Article, summary: str, *,
             {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]
 
 
-def build_messages(article: Article, keywords: dict[str, list[str]]) -> list[dict[str, str]]:
+def build_messages(article: Article, keywords: dict[str, list[str]], *,
+                   job_focus: str | None = None) -> list[dict[str, str]]:
     if article.content_kind.is_job:
-        # A long list of unrelated alternatives can cause the model to reject
-        # an exact title match. Let it judge whether those terms describe the role.
-        title_terms = KeywordMatcher(keywords).matching_terms(article.title)
-        # Two-letter matches such as IT can be a pronoun or just the name
-        # of the hiring department. In that case judge the full duties.
+        # Keep alternatives concise, but never treat title matches as a verdict.
+        matcher = KeywordMatcher(keywords)
+        title_terms = matcher.matching_terms(article.title)
         if all(any(len(term) > 2 for term in terms) for terms in title_terms.values()):
-            criteria = (
-                "Python found an exact title match for EVERY required group. "
-                "Accept this opening unless a matched term is incidental, misleading or "
-                "contradicted by the duties. Do not demand any additional skills. "
-                "Matched alternatives by group: " + json.dumps(title_terms, ensure_ascii=False) + "\n"
-            )
-            group_data = ""
+            groups = title_terms
+        elif job_focus:
+            groups = matcher.matching_terms(f"{article.title}\n{article.content}")
         else:
-            groups = [[key, *aliases] for key, aliases in keywords.items()]
-            criteria = (
-                "Accept only an actual opening where the role itself matches EVERY configured group. "
-                "ONE alternative per group is sufficient. "
-                "If the job title itself clearly matches all groups, accept unless the duties "
-                "contradict it. For example, when ICT, hardware, data center and software are "
-                "alternatives, accept technical operations and hardware work without programming. "
+            groups = {key: [key, *aliases] for key, aliases in keywords.items()}
+        criteria = (
+            "The role must match EVERY required group. ONE alternative per group is sufficient. "
+            "Keywords and titles are clues only. Judge the actual work assigned to the candidate. "
+        )
+        require_duty = bool(job_focus) and article.content_kind == ContentKind.JOB_POSTING
+        if require_duty:
+            criteria += (
+                f"Apply this additional mandatory preference even for an exact title match. {job_focus}\n"
+                "Reject if evidence of qualifying duties is missing. Employer background, tools used "
+                "by colleagues, preferred qualifications and incidental tasks do not establish the role. "
+                "First copy a short continuous phrase (12 to 300 characters) from content into duty_quote "
+                "showing a primary responsibility. Copy verbatim in the original language, without "
+                "ellipses or translation. If no duty is described use null and reject. "
+                "Accept only if the quoted duty demonstrates the requested work. "
             )
-            group_data = "Required groups: " + json.dumps(groups, ensure_ascii=False) + "\n"
         summary_rules = (
             "This is a title-only job alert. Evaluate the title alone. Always set summary to null. "
             if article.content_kind == ContentKind.JOB_ALERT else
@@ -217,8 +227,9 @@ def build_messages(article: Article, keywords: dict[str, list[str]]) -> list[dic
             "no outside knowledge. Give a one-sentence grounded reason. For rejections set summary "
             f"to null. {summary_rules}"
             "Do not claim the full listing was reviewed. Python adds the link and any structured deadline. "
-            f"Return only JSON.\n{group_data}"
-            "Response schema: " + json.dumps(response_schema(article.content_kind))
+            "Required groups: " + json.dumps(groups, ensure_ascii=False) + "\n"
+            "Return only JSON. Response schema: " + json.dumps(
+                response_schema(article.content_kind, require_duty=require_duty))
         )
         return [{"role": "system", "content": instructions},
                 {"role": "user", "content": json.dumps(_source_data(article), ensure_ascii=False)}]
@@ -263,16 +274,19 @@ def build_messages(article: Article, keywords: dict[str, list[str]]) -> list[dic
 
 
 class OllamaClient:
-    def __init__(self, config: OllamaConfig):
+    def __init__(self, config: OllamaConfig, *, job_focus: str | None = None):
         if config.model is None:
             raise ValueError("Select an installed Ollama model in configuration or with --model")
         self.config = config
+        self.job_focus = job_focus
 
     def evaluate(self, article: Article, keywords: dict[str, list[str]]) -> EvaluationDecision:
-        messages = build_messages(article, keywords)
+        require_duty = bool(self.job_focus) and article.content_kind == ContentKind.JOB_POSTING
+        messages = build_messages(article, keywords, job_focus=self.job_focus)
+        schema = response_schema(article.content_kind, require_duty=require_duty)
         return EvaluationDecision.parse(
-            self._chat(article, messages, response_schema(article.content_kind), "Evaluating"),
-            article.content_kind)
+            self._chat(article, messages, schema, "Evaluating"), article.content_kind,
+            job_description=article.content if require_duty else None)
 
     def verify(self, article: Article, summary: str) -> VerificationDecision:
         return VerificationDecision.parse(self._chat(

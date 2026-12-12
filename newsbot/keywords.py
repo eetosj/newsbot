@@ -8,6 +8,15 @@ def _normalize(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
 
 
+def excluded_title(title: str, phrases: tuple[str, ...]) -> str | None:
+    """Match whole title phrases across punctuation, including non-ASCII hyphens."""
+    def words(value: str) -> str:
+        return " " + " ".join(re.findall(r"[^\W_]+", _normalize(value))) + " "
+
+    normalized = words(title)
+    return next((phrase for phrase in phrases if words(phrase) in normalized), None)
+
+
 class KeywordMatcher:
     def __init__(self, groups: dict[str, list[str]]):
         self._patterns = {}

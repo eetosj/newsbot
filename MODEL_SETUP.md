@@ -55,11 +55,11 @@ structured application deadline directly from stored feed data.
 
 The expanded collection trial on the same day produced 13 candidates. The
 model sometimes treated alternative technical skills as separate requirements.
-When the title contains a specific match for every group, the prompt now
-shows the matched alternatives. If a group matches only a very short term
-such as “IT”, it keeps the full criteria for checking the duties. In targeted
-retests, the model accepted an entry-level data scientist and rejected a
-procurement internship in an IT department.
+When the title contains a specific match for every group, the prompt shows
+the matched alternatives. If a group matches only a very short term such as
+“IT”, the focused search also looks for matches in the description. In
+targeted retests, the model accepted an entry-level data scientist and
+rejected a procurement internship in an IT department.
 
 A follow-up check of three jobs exposed two risks.
 A draft gave a fixed weekly schedule where the source gave an estimate.
@@ -68,3 +68,39 @@ work location. The prompt now asks the model to preserve estimates and use
 the actual workplace. Review these details in the preview even when the
 verification pass succeeds. For imported listings, the verifier sees the
 supplied facts and cannot check them against the external page.
+
+## Checking job preferences
+
+The original search accepted a junior data center technician because the
+title matched both groups and the prompt encouraged hardware operations.
+The [current search](README.md#what-counts-as-a-technical-job) separates
+hardware-related software work from equipment installation and maintenance.
+Whole title phrases catch obvious exclusions before inference. For other
+jobs the model receives the user's description of the work they want and
+must identify a primary duty in the posting. Python checks the text of the
+quote. The model still judges whether it describes relevant work.
+
+Run the optional local model check after changing the model or preferences.
+It uses the example config, six short English and Finnish scenarios and no
+Discord connection. All six scenarios reach the model, including the two
+physical jobs with ambiguous titles.
+
+```sh
+NEWSBOT_TEST_OLLAMA=1 .venv/bin/python -m unittest discover -s tests -p test_job_focus.py -v
+```
+
+In the 2026-12-12 check, the local model accepted driver development,
+embedded programming, data center automation and manual software QA.
+It rejected server installation and equipment servicing. It also rejected
+the original Verda listing in a separate check that bypassed the title
+filter. These examples exercise specific failure cases. They cannot
+estimate accuracy across all future listings.
+
+The same day, a replay of 15 real candidates in a temporary database
+accepted eight jobs and rejected seven. The original filter had accepted
+ten. The updated filter dropped the technician job, an ICT project
+documentation internship and a product management internship. It added a
+business engineering role with data analytics and automation duties.
+One accepted program offered software QA alongside nontechnical placements.
+Review the individual tracks in that kind of listing. No replay messages
+were sent to Discord.

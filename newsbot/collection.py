@@ -22,7 +22,7 @@ import trafilatura
 from .articles import Article, ContentKind
 from .config import CollectionConfig, FeedSource, HttpConfig, http_url
 from .job_boards import board_entries
-from .keywords import KeywordMatcher
+from .keywords import KeywordMatcher, excluded_title
 from .recency import exclusion_reason, utc_now
 from .storage import ArticleStore
 
@@ -235,6 +235,7 @@ class CollectionResult:
     partial: int = 0
     abstracts: int = 0
     jobs: int = 0
+    title_excluded: int = 0
     source_errors: int = 0
     date_excluded: int = 0
     deferred_for_reevaluation: bool = False
@@ -370,6 +371,12 @@ class Collector:
 
     def _save(self, item: Article, result: CollectionResult, matcher: KeywordMatcher) -> None:
         kind = item.content_kind
+        if kind.is_job:
+            excluded = excluded_title(item.title, self.config.job_excluded_titles)
+            if excluded:
+                result.title_excluded += 1
+                logger.info("Skipping %s due to excluded title phrase %r", item.url, excluded)
+                return
         matches = matcher.match(f"{item.title}\n{item.content}")
         required = len(self.config.job_keywords) if kind.is_job else 1
         if len(matches) < required or (kind.is_job and self.config.job_title_groups

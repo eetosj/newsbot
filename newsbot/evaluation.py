@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from .config import CollectionConfig
+from .keywords import excluded_title
 from .ollama import ModelError, OllamaClient, OllamaUnavailable
 from .recency import exclusion_reason, utc_now
 from .storage import ArticleStore
@@ -31,7 +32,7 @@ class Evaluator:
                  client: OllamaClient | None = None):
         self.config = config
         self.store = store
-        self.client = client if client is not None else OllamaClient(config.ollama)
+        self.client = client if client is not None else OllamaClient(config.ollama, job_focus=config.job_focus)
 
     def evaluate_pending(self, *, now: datetime | None = None,
                          limit: int | None = None, jobs: bool = False) -> EvaluationResult:
@@ -53,6 +54,16 @@ class Evaluator:
                 result.date_excluded += 1
                 logger.info("Excluded %s: %s", article.url, reason)
                 continue
+            if jobs:
+                # Previously collected jobs and cooldown retries use today's preferences.
+                phrase = excluded_title(article.title, self.config.job_excluded_titles)
+                no_duties = article.content_kind.link_only or not article.content.strip()
+                if phrase or (self.config.job_focus and no_duties):
+                    self.store.reject(article.url, until=cooldown_until)
+                    result.rejected += 1
+                    reason = f"excluded title phrase {phrase!r}" if phrase else "no duties to assess"
+                    logger.info("Rejected %s: %s", article.url, reason)
+                    continue
             try:
                 decision = self.client.evaluate(article, groups)
                 summary = decision.summary
