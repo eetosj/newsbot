@@ -49,13 +49,14 @@ monitor withdrawal of previously queued vacancies or submit applications.
 
 ## LinkedIn and Duunitori
 
-The [email integration](README.md#linkedin-and-duunitori) imports title and
-link from [LinkedIn alerts](https://www.linkedin.com/help/linkedin/answer/a508396)
-and [Duunivahti](https://duunitori.fi/paikkavahti/uusi). It does not scrape
-platform pages or require browser cookies. See [LinkedIn’s agreement](https://www.linkedin.com/legal/user-agreement)
-and [Duunitori’s terms](https://duunitori.fi/compliance/en/terms-of-service).
-Configure country and other location filters on each platform. Listings
-advertised on different sites with different URLs can appear more than once.
+The optional [JSON import](README.md#linkedin-and-duunitori) accepts
+listings from a local file or a compatible feed you have permission to use.
+The collector reads the supplied descriptions and original publication dates.
+It does not search the platforms independently. See
+[LinkedIn’s agreement](https://www.linkedin.com/legal/user-agreement) and
+[Duunitori’s terms](https://duunitori.fi/compliance/en/terms-of-service).
+Tracking variants of the same listing share one URL. A job advertised on
+two different platforms can still appear twice.
 
 ## Verification on 2026-12-12
 
@@ -66,7 +67,8 @@ advertised on different sites with different URLs can appear more than once.
 - The 11 job sources returned 908 entries after employer country filters.
   The example title and keyword filters retained 13 candidates. Both collection
   passes used temporary SQLite databases and reported zero source errors.
-- LinkedIn and Duunitori imports were tested using sample emails with real
-  listing URLs. The local model accepted both title-only alerts and produced
-  link previews. The IMAP test used a simulated mailbox. Provider templates
-  and live mailbox access need checking with the user's own alerts.
+- A second job pass also included two manually selected public listings,
+  one from LinkedIn and one from Duunitori. The same filters retained 15
+  of 910 entries, including both imports. The model evaluated both jobs and
+  checked their summaries against the supplied descriptions. Discord confirmed
+  both job posts along with a Verda vacancy and two news articles.

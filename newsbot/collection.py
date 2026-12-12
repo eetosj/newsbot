@@ -2,7 +2,6 @@
 
 import calendar
 import base64
-import imaplib
 import json
 import logging
 import math
@@ -12,10 +11,9 @@ import sys
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from email.errors import MessageError
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Callable
 from urllib.parse import urljoin, urlsplit, urlunsplit, parse_qsl, urlencode
 
 import feedparser
@@ -24,13 +22,13 @@ import trafilatura
 from .articles import Article, ContentKind
 from .config import CollectionConfig, FeedSource, HttpConfig, http_url
 from .job_boards import board_entries
-from .job_alerts import local_alerts, mailbox_alerts, parse_alert
 from .keywords import KeywordMatcher
 from .recency import exclusion_reason, utc_now
 from .storage import ArticleStore
 
 
 logger = logging.getLogger(__name__)
+MAX_SOURCE_BYTES = 5_000_000
 
 
 class FetchError(Exception):
@@ -52,7 +50,7 @@ class HttpFetcher:
     spacing happens before the deadline; parsing/extraction happen afterward.
     """
 
-    def __init__(self, *, timeout: float = 15, max_bytes: int = 5_000_000,
+    def __init__(self, *, timeout: float = 15, max_bytes: int = MAX_SOURCE_BYTES,
                  address_family: str = "ipv4"):
         if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("HTTP deadline must be positive and finite")
@@ -237,7 +235,6 @@ class CollectionResult:
     partial: int = 0
     abstracts: int = 0
     jobs: int = 0
-    alerts: int = 0
     source_errors: int = 0
     date_excluded: int = 0
     deferred_for_reevaluation: bool = False
@@ -251,6 +248,19 @@ class Collector:
         self.store = store
         self.fetch = fetch or HttpFetcher(address_family=config.http.address_family)
         self.extract = extract
+
+    def _read_source(self, source: FeedSource) -> FetchResult | None:
+        if source.file is None:
+            return self.fetch(source.url)
+        try:
+            with source.file.open("rb") as stream:
+                body = stream.read(MAX_SOURCE_BYTES + 1)
+        except FileNotFoundError:
+            logger.info("Skipping optional file %s", source.file)
+            return None
+        if len(body) > MAX_SOURCE_BYTES:
+            raise FetchError(f"Local listings exceed {MAX_SOURCE_BYTES} bytes")
+        return FetchResult(body, "", "application/json")
 
     def collect(self, *, limit_per_source: int | None = None, jobs: bool = False,
                 now: datetime | None = None) -> CollectionResult:
@@ -272,57 +282,22 @@ class Collector:
                 continue
             started = time.monotonic()
             stored_before = result.stored
-            logger.info("Reading feed %s: %s", source.name, source.url)
+            logger.info("Reading feed %s: %s", source.name, source.file or source.url)
             try:
-                response = self.fetch(source.url)
+                response = self._read_source(source)
+                if response is None:
+                    continue
                 available = _entries(source, response)
                 entries = available[:limit_per_source]
                 logger.info("Feed %s: checking %d of %d items", source.name, len(entries), len(available))
                 for entry in entries:
                     self._collect_entry(source, entry, response.url, result, now, matcher)
-            except (FetchError, ValueError) as error:
+            except (FetchError, OSError, ValueError) as error:
                 result.source_errors += 1
                 logger.warning("Source %s failed: %s", source.name, error)
             logger.info("Feed %s finished in %.1fs; %d candidates stored", source.name,
                         time.monotonic() - started, result.stored - stored_before)
-        if jobs:
-            if self.config.job_alerts_dir:
-                self._collect_alerts(local_alerts(self.config.job_alerts_dir), "local", result,
-                                     matcher, now, limit_per_source)
-            self._collect_alerts(mailbox_alerts(now, self.config.evaluation.job_max_age_days),
-                                 "IMAP", result, matcher, now, limit_per_source)
         return result
-
-    def _collect_alerts(self, messages: Iterator[bytes], label: str, result: CollectionResult,
-                        matcher: KeywordMatcher, now: datetime, limit: int | None) -> None:
-        counts = {}
-        scanned = 0
-        try:
-            for raw in messages:
-                scanned += 1
-                try:
-                    items = parse_alert(raw)
-                except (ValueError, LookupError, MessageError, RecursionError):
-                    logger.warning("Skipping malformed %s alert", label)
-                    continue
-                for item in items:
-                    count = counts.get(item.source, 0)
-                    if limit is not None and count >= limit:
-                        continue
-                    counts[item.source] = count + 1
-                    result.discovered += 1
-                    if exclusion_reason(item.published_at, item.content_kind, self.config.evaluation, now=now):
-                        result.date_excluded += 1
-                        continue
-                    self._save(item, result, matcher)
-        except (OSError, ValueError, imaplib.IMAP4.error) as error:
-            result.source_errors += 1
-            # Server errors may include private mailbox or authentication data.
-            logger.warning("Could not read %s job alerts (%s)", label, type(error).__name__)
-        if scanned and not counts:
-            logger.warning("Found no direct job links in %d %s messages", scanned, label)
-        for provider, count in counts.items():
-            logger.info("Checked %d %s job alerts via %s", count, provider, label)
 
     def _collect_entry(self, source: FeedSource, entry, feed_url: str,
                        result: CollectionResult, now: datetime, matcher: KeywordMatcher) -> None:
@@ -349,9 +324,15 @@ class Collector:
             return
         excerpt = plain_text(entry.get("summary", ""))
         deadline = None
+        label = source.name
         if kind == ContentKind.JOB_POSTING:
             if source.format != "feed":
                 deadline = entry.get("application_deadline")
+            if source.format == "listings":
+                label = plain_text(entry["job_source"])
+                if not excerpt:
+                    logger.warning("Skipping imported job without a description: %s", url)
+                    return
             # Kuntarekry and Valtiolle publish a timezone-aware application cutoff.
             if entry.get("kr_enddate"):
                 try:
@@ -383,7 +364,7 @@ class Collector:
                 content = None
             kind = ContentKind.FULL_ARTICLE if content else ContentKind.PARTIAL_ARTICLE
             content = content or excerpt
-        item = Article(url=url, title=title, source=source.name, content=content,
+        item = Article(url=url, title=title, source=label, content=content,
                        published_at=published_at, content_kind=kind, application_deadline=deadline)
         self._save(item, result, matcher)
 
@@ -400,6 +381,5 @@ class Collector:
             result.partial += int(kind == ContentKind.PARTIAL_ARTICLE)
             result.abstracts += int(kind == ContentKind.RESEARCH_ABSTRACT)
             result.jobs += int(kind.is_job)
-            result.alerts += int(kind == ContentKind.JOB_ALERT)
         else:
             result.duplicates += 1

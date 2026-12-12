@@ -1,8 +1,10 @@
-"""Normalize public Ashby and Greenhouse job boards for the feed collector."""
+"""Normalize public employer boards and exported listings for the feed collector."""
 
 import json
+import re
 from datetime import datetime
 from html import unescape
+from urllib.parse import urlsplit
 
 from .config import FeedSource, http_url
 
@@ -19,6 +21,46 @@ def _instant(value) -> datetime | None:
     except ValueError:
         pass
     return None
+
+
+def _listing(row: dict, source: FeedSource) -> dict | None:
+    """Keep only direct listing links and collapse tracking and locale variants."""
+    url = _text(row.get("url"))
+    if not http_url(url):
+        return None
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.port is not None:
+        return None
+    host = parts.hostname or ""
+    if host == "linkedin.com" or host.endswith(".linkedin.com"):
+        match = re.fullmatch(r"/jobs/view/(?:[\w-]+-)?([0-9]+)/?", parts.path)
+        if not match:
+            return None
+        url = f"https://www.linkedin.com/jobs/view/{match[1]}"
+        provider = "LinkedIn"
+    elif host in {"duunitori.fi", "www.duunitori.fi"}:
+        if not re.fullmatch(r"/tyopaikat/tyo/[\w-]+/?", parts.path):
+            return None
+        url = "https://duunitori.fi" + parts.path.rstrip("/")
+        provider = "Duunitori"
+    else:
+        return None
+    country = _text(row.get("country"))
+    if source.country and country.casefold() != source.country.strip().casefold():
+        return None
+    company = _text(row.get("company"))
+    title = _text(row.get("title"))
+    description = _text(row.get("description"))
+    if not (company and title and description):
+        return None
+    published = _text(row.get("published"))
+    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", published):
+        published += "T00:00:00+00:00"
+    date = _instant(published)
+    location = ", ".join(filter(None, (_text(row.get("city")), country)))
+    return {"link": url, "title": title, "summary": description,
+            "job_source": f"{provider} · {company}", "job_location": location,
+            "published_parsed": date.utctimetuple() if date else None}
 
 
 def _locations(row: dict, source: FeedSource) -> list[str]:
@@ -50,6 +92,15 @@ def board_entries(body: bytes, source: FeedSource) -> list[dict]:
     for row in data["jobs"]:
         if not isinstance(row, dict):
             continue
+        deadline = _instant(row.get("application_deadline"))
+        if row.get("application_deadline") not in (None, "") and deadline is None:
+            continue
+        if source.format == "listings":
+            listing = _listing(row, source)
+            if listing:
+                listing["application_deadline"] = deadline
+                entries.append(listing)
+            continue
         try:
             locations = _locations(row, source)
         except (AttributeError, TypeError):
@@ -67,8 +118,7 @@ def board_entries(body: bytes, source: FeedSource) -> list[dict]:
             description = unescape(_text(row.get("content")))
             # updated_at can reflect an edit to an old listing.
             published = _instant(row.get("first_published"))
-        deadline = _instant(row.get("application_deadline"))
-        if not http_url(url) or (row.get("application_deadline") and deadline is None):
+        if not http_url(url):
             continue
         entries.append({"link": url, "title": _text(row.get("title")), "summary": description,
                         "job_location": "; ".join(locations), "application_deadline": deadline,

@@ -21,19 +21,26 @@ def http_url(value: str) -> bool:
 @dataclass(frozen=True)
 class FeedSource:
     name: str
-    url: str
+    url: str = ""
     kind: str = "news"
     enabled: bool = True
     country: str | None = None
     format: str = "feed"
+    file: Path | None = None
 
     def __post_init__(self):
-        if not isinstance(self.name, str) or not self.name.strip() or not http_url(self.url):
-            raise ValueError("Each source needs a name and an HTTP(S) feed URL")
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("Each source needs a name")
+        if self.file is not None:
+            if self.format != "listings" or self.url != "" or not isinstance(self.file, Path):
+                raise ValueError("Only listings support a local file in place of a URL")
+        elif not http_url(self.url):
+            raise ValueError("Each remote source needs an HTTP(S) feed URL")
         if self.kind not in {"news", "research", "job"}:
             raise ValueError("Source kind must be news, research or job")
-        if self.format != "feed" and (self.kind != "job" or self.format not in {"ashby", "greenhouse"}):
-            raise ValueError("Only job sources support ashby or greenhouse in place of feed")
+        if self.format != "feed" and (
+                self.kind != "job" or self.format not in {"ashby", "greenhouse", "listings"}):
+            raise ValueError("Only job sources support ashby, greenhouse or listings in place of feed")
         if self.country is not None and (self.kind != "job" or not isinstance(self.country, str)
                                          or not self.country.strip()):
             raise ValueError("country must be a nonempty string on a job source")
@@ -100,7 +107,6 @@ class CollectionConfig:
     ollama: OllamaConfig = field(default_factory=OllamaConfig)
     http: HttpConfig = field(default_factory=HttpConfig)
     job_keywords: dict[str, list[str]] = field(default_factory=dict)
-    job_alerts_dir: Path | None = None
     job_title_groups: tuple[str, ...] = ()
 
 
@@ -126,14 +132,14 @@ def load_config(path: str | Path) -> CollectionConfig:
         raise ValueError("sources must be a list")
     if any(not isinstance(source, dict) for source in sources):
         raise ValueError("Each source must be an object")
+    for source in sources:
+        if "file" in source:
+            if not isinstance(source["file"], str) or not source["file"].strip():
+                raise ValueError("Source file must be a nonempty path")
+            source["file"] = Path(path).parent / Path(source["file"]).expanduser()
     feeds = tuple(FeedSource(**source) for source in sources)
     job_keywords = {}
-    alerts = data.get("job_alerts_dir")
-    if alerts is not None:
-        if not isinstance(alerts, str) or not alerts.strip():
-            raise ValueError("job_alerts_dir must be a nonempty directory path")
-        alerts = Path(path).parent / Path(alerts).expanduser()
-    if "job_keywords" in data or alerts or any(s.enabled and s.kind == "job" for s in feeds):
+    if "job_keywords" in data or any(s.enabled and s.kind == "job" for s in feeds):
         job_keywords = _keyword_groups(data.get("job_keywords"), "job_keywords")
     title_groups = data.get("job_title_groups", [])
     if not isinstance(title_groups, list) or not all(
@@ -145,4 +151,4 @@ def load_config(path: str | Path) -> CollectionConfig:
     if not all(isinstance(section, dict) for section in (evaluation, ollama, http)):
         raise ValueError("evaluation, ollama, and http must be objects")
     return CollectionConfig(feeds, keywords, EvaluationConfig(**evaluation), OllamaConfig(**ollama),
-                            HttpConfig(**http), job_keywords, alerts, tuple(title_groups))
+                            HttpConfig(**http), job_keywords, tuple(title_groups))

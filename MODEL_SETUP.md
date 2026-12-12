@@ -59,6 +59,12 @@ When the title contains a specific match for every group, the prompt now
 shows the matched alternatives. If a group matches only a very short term
 such as “IT”, it keeps the full criteria for checking the duties. In targeted
 retests, the model accepted an entry-level data scientist and rejected a
-procurement internship in an IT department. Two sample alerts also passed
-relevance checks and stayed summary-free. These samples cannot establish
-accuracy across other job descriptions.
+procurement internship in an IT department.
+
+A follow-up check of three jobs exposed two risks.
+A draft gave a fixed weekly schedule where the source gave an estimate.
+Another draft for a Verda vacancy mentioned the company's headquarters as a
+work location. The prompt now asks the model to preserve estimates and use
+the actual workplace. Review these details in the preview even when the
+verification pass succeeds. For imported listings, the verifier sees the
+supplied facts and cannot check them against the external page.

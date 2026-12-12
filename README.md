@@ -1,6 +1,6 @@
 # Personal Discord news and jobs bot
 
-The bot reads RSS/Atom feeds, public job boards and optional email alerts.
+The bot reads RSS/Atom feeds, public job boards and optional JSON listings.
 It filters candidates and uses a local Ollama model
 to assess relevance and check summaries against the source. SQLite saves the
 queue between commands. By default, news and research go to the news channel.
@@ -80,7 +80,7 @@ diagnostic run. Host spacing is separate from the HTTP deadline.
 
 The example searches for **tech internships and junior roles across Finland**.
 It reads [11 sources](SOURCES.md#job-feeds) out of the box and can also import
-[LinkedIn and Duunitori alerts](#linkedin-and-duunitori). Each command below selects
+[LinkedIn and Duunitori listings](#linkedin-and-duunitori). Each command below selects
 only jobs, and none of these three commands sends a message.
 
 ```sh
@@ -139,48 +139,52 @@ configs do not need a jobs channel. Previews never require credentials.
 
 ### LinkedIn and Duunitori
 
-The collector imports search alerts from these platforms. It never signs into
-either platform or fetches URLs from email. To receive matches, create
-Finland-wide alerts for your preferred searches. Good starting points are
-[software internships](https://fi.linkedin.com/jobs/software-intern-jobs),
-[IT trainees](https://fi.linkedin.com/jobs/trainee-it-jobs) and
-[IT-harjoittelija](https://duunitori.fi/tyopaikat?haku=it-harjoittelija).
-Enable email delivery in [LinkedIn job alerts](https://www.linkedin.com/help/linkedin/answer/a508396)
-and [Duunivahti](https://duunitori.fi/paikkavahti/uusi).
-Choose Finland on the platforms because titles alone may omit location.
+LinkedIn and Duunitori listings go to the **jobs Discord channel** through
+the same collection, evaluation and delivery commands as employer feeds.
+The bot reads a file or a compatible JSON feed that you provide. It does
+not sign into either site, crawl their search pages or access a mailbox.
 
-Choose one way to provide messages to each `--jobs` collection pass.
+The example config looks for `job-listings.json` next to the config file.
+Git ignores this file. The size limit is 5,000,000 bytes. If the file is absent,
+collection continues with the other job sources. To try the import, use this
+structure with a current listing and a direct link you are allowed to share.
+Replace the illustrative values before running `--jobs`.
 
-- **Local files.** Save original email messages as `.eml` files in
-  `job-alerts/` next to the example config, or sync a dedicated Maildir there
-  (`new/` and `cur/`). Customize `job_alerts_dir` relative to the config file.
-  The directory and exported emails are ignored by Git.
-- **Automatic import via IMAP.** Route only these alerts to a dedicated
-  `JobAlerts` folder. This option requires a provider that permits password or
-  app-password IMAP login over TLS on port 993. Configure the following variables
-  in your local Bash session. Use your provider's server name and a dedicated
-  app password where supported.
-
-```bash
-export NEWSBOT_IMAP_HOST='imap.example.org'
-export NEWSBOT_IMAP_USER='your-mailbox@example.org'
-export NEWSBOT_IMAP_FOLDER='JobAlerts'
-read -r -s -p "IMAP app password: " NEWSBOT_IMAP_PASSWORD
-printf '\n'
-export NEWSBOT_IMAP_PASSWORD
-.venv/bin/python -m newsbot --jobs
+```json
+{
+  "jobs": [
+    {
+      "title": "Software Developer Trainee",
+      "company": "Example Oy",
+      "city": "Tampere",
+      "country": "Finland",
+      "published": "2026-12-07",
+      "description": "Develop web features and write automated tests using Python.",
+      "url": "https://fi.linkedin.com/jobs/view/REPLACE_WITH_JOB_ID"
+    }
+  ]
+}
 ```
 
-IMAP runs only when `NEWSBOT_IMAP_HOST` is set. The bot selects the folder
-read-only and reads matching messages without marking them read. Use a simple
-folder name with letters, digits, underscores, periods, hyphens or slashes.
-Only use trusted messages. The sender domain check cannot authenticate mail.
-Alerts need a dated message from the provider and a direct HTTPS job link with
-a title. Tracking-only redirects, oversized emails (over 2 MB) and titles that
-lack a required group are skipped. The alert date controls recency and is
-labeled separately from a job posting date. Only the title and source go to
-Ollama. Accepted alerts display the title and canonical link without a generated
-summary. Full employer listings still receive normal summary verification.
+- Supply the title, company, description, publication date and direct HTTPS
+  listing URL. The example country filter requires `"country": "Finland"`.
+  City is optional. Include the actual duties in the description so the model
+  has evidence to check its summary.
+- LinkedIn links use `/jobs/view/<id>` or `/jobs/view/<slug>-<id>`.
+  Duunitori links use `/tyopaikat/tyo/<slug>`. The bot removes tracking
+  parameters and labels each post with the platform and employer.
+- Use `YYYY-MM-DD` or an ISO 8601 timestamp with a UTC offset for `published`.
+  Date-only values use midnight UTC for age checks. For an exact cutoff, add
+  `application_deadline` with an offset, such as `2027-01-17T16:00:00+02:00`.
+  Omit it if you only know the day.
+- For automatic updates on each collection pass, replace the `file` field
+  on the `listings` source with a `url` for an authorized feed with the same
+  JSON structure. Use a URL without embedded credentials. The bot requests
+  only the configured feed. It never follows links in its rows.
+
+Use `--jobs --deliver --preview` to check the summaries and links. Run
+`--jobs --deliver` with the Discord settings loaded to send due jobs once.
+A URL already recorded as posted stays out of the queue on subsequent imports.
 
 ## Evaluate pending content
 
@@ -395,7 +399,8 @@ parent directory must exist. A store connection is for one thread at a time, and
 database transactions should never wrap external HTTP or model calls.
 
 Records distinguish `full_article`, `partial_article`, `research_abstract`,
-`job_posting` and `job_alert`. Delivery includes access, abstract or job notices.
+and `job_posting`. Older `job_alert` rows remain readable as title-only links.
+Delivery includes access, abstract or job notices.
 The first open migrates earlier databases transactionally to version 5, preserving
 metadata, cooldowns, summary queues, retry times, priority, and posted state.
 

@@ -54,7 +54,7 @@ class Article:
         if self.content_kind == ContentKind.RESEARCH_ABSTRACT:
             return "Abstract-based research preview; the full paper was not reviewed."
         if self.content_kind == ContentKind.JOB_POSTING:
-            return "Based on the job feed. Check the original listing for details."
+            return "Check the original listing for current requirements and deadlines."
         if self.content_kind == ContentKind.JOB_ALERT:
             return "Title from a job alert. Check the listing for the posting date and requirements."
         return None

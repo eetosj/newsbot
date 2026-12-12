@@ -133,6 +133,8 @@ JOB_SUMMARY_RULES = (
     "(suomeksi), even when the title has English technical terms. Use 2–4 short "
     "sentences. Prioritize location, duties and required experience. Keep possible "
     "assignments optional and distinguish required skills from preferences. "
+    "Describe only the workplace for this role. A company headquarters can be elsewhere. "
+    "Keep estimated schedules approximate by preserving qualifiers like 'roughly' or 'about'. "
     "Never infer salary, remote work, eligibility or deadlines. "
 )
 

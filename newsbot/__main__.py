@@ -2,7 +2,6 @@
 
 import argparse
 import logging
-import os
 from dataclasses import asdict, replace
 
 from .config import load_config
@@ -45,8 +44,8 @@ def main() -> None:
             if not config.job_keywords:
                 raise ValueError("--jobs requires job_keywords")
             has_jobs = any(s.kind == "job" and s.enabled for s in config.sources)
-            if not (args.evaluate or has_jobs or config.job_alerts_dir or os.environ.get("NEWSBOT_IMAP_HOST")):
-                raise ValueError("--jobs requires a job source, job_alerts_dir or IMAP")
+            if not (args.evaluate or has_jobs):
+                raise ValueError("--jobs requires an enabled job source")
         settings = None
         if args.deliver and not args.preview:
             settings = DiscordSettings.from_environment(jobs=args.jobs)

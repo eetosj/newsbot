@@ -5,7 +5,6 @@
     "computer science": ["tietojenkäsittelytiede", "tietojenkäsittelytieteen"],
     "mathematics": ["math", "maths", "matematiikka", "matematiikan", "matematiikkaa"]
   },
-  "job_alerts_dir": "job-alerts",
   "job_title_groups": ["junior"],
   "job_keywords": {
     "junior": [
@@ -61,6 +60,7 @@
     {"name": "The Guardian Science", "url": "https://www.theguardian.com/science/rss"},
     {"name": "arXiv AI and ML", "url": "https://rss.arxiv.org/rss/cs.AI+cs.LG+stat.ML", "kind": "research"},
     {"name": "arXiv Mathematics", "url": "https://rss.arxiv.org/rss/math", "kind": "research"},
+    {"name": "LinkedIn and Duunitori", "file": "job-listings.json", "kind": "job", "format": "listings", "country": "Finland"},
     {"name": "Valtiolle", "url": "https://valtiolle.fi/fi/tyopaikat/?format=rss", "kind": "job", "country": "Finland"},
     {"name": "Kuntarekry", "url": "https://kuntarekry.fi/fi/tyopaikat/?format=rss", "kind": "job", "country": "Finland"},
     {"name": "NAPA", "url": "https://jobs.napa.fi/jobs.rss", "kind": "job", "country": "Finland"},
