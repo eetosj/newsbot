@@ -1,11 +1,12 @@
-# Personal Discord news bot
+# Personal Discord news and jobs bot
 
-Implemented: configurable RSS/Atom collection, article-text extraction, keyword
-filtering, research abstract collection, and persistent SQLite article state.
-Local Ollama relevance evaluation, source verification, and bounded summary revisions
-are implemented and tested with live samples. Model judgments can still be wrong.
-One-pass Discord delivery is implemented with previews, bounded retries, and saved
-cooldowns. Scheduling, Telegram alerts, and job searches come later.
+The bot reads RSS/Atom feeds, public job boards and optional email alerts.
+It filters candidates and uses a local Ollama model
+to assess relevance and check summaries against the source. SQLite saves the
+queue between commands. By default, news and research go to the news channel.
+Use [`--jobs`](#find-jobs-in-finland) at each stage for a separate jobs channel.
+Collection, evaluation and delivery each run once. Scheduling and Telegram
+alerts remain future work.
 
 Requires Python 3.11 or newer. Set up a project-local environment:
 
@@ -16,7 +17,8 @@ python3 -m venv .venv
 
 ## Collect content
 
-Edit `config.example.json`, or save your own JSON configuration and pass its path:
+The CLI defaults to `config.example.json`. To customize it, copy it to the
+git-ignored `config.json` and pass `--config config.json` to collection and evaluation.
 
 ```sh
 .venv/bin/python -m newsbot --config config.example.json --database newsbot.sqlite3
@@ -32,9 +34,9 @@ Both keys and terms match case-insensitively at word/phrase boundaries. Finnish
 inflections need explicit terms (for example `tekoäly`, `tekoälyn`, `tekoälyä`);
 matching does not stem words automatically.
 
-Sources have `name`, `url`, optional `kind` (`news` or `research`), and optional
-`enabled` (default true). The example enables Yle, Ars Technica, Guardian, and
-arXiv. HS, io-tech, and Quanta remain candidates in [SOURCES.md](SOURCES.md).
+Sources have `name`, `url`, optional `kind` (`news`, `research` or `job`), and optional
+`enabled` (default true). The [example sources](SOURCES.md) include Yle, io-tech,
+BBC Technology, MIT News, IEEE Spectrum, Quanta, Ars Technica, The Guardian and arXiv.
 
 - News: attempt HTML main-body extraction, then filter the title and body. If
   extraction fails, filter the title and feed excerpt instead.
@@ -74,6 +76,112 @@ pass: `--limit-per-source 10` applies to each feed and can still take several
 minutes across many unavailable articles. Use `--limit-per-source 1` for a short
 diagnostic run. Host spacing is separate from the HTTP deadline.
 
+## Find jobs in Finland
+
+The example searches for **tech internships and junior roles across Finland**.
+It reads [11 sources](SOURCES.md#job-feeds) out of the box and can also import
+[LinkedIn and Duunitori alerts](#linkedin-and-duunitori). Each command below selects
+only jobs, and none of these three commands sends a message.
+
+```sh
+.venv/bin/python -m newsbot --jobs
+.venv/bin/python -m newsbot --jobs --evaluate
+.venv/bin/python -m newsbot --jobs --deliver --preview
+```
+
+Run Ollama for the evaluation step. Review the preview before sending. In a
+[live model check](MODEL_SETUP.md#job-evaluation-check) the model overstated
+an optional duty even after verification. A small `--limit-per-source` can miss
+matches because the collector applies it before filtering. If collection reports
+`deferred_for_reevaluation`, run `--jobs --evaluate` first and collect again.
+Priority reevaluations in the news queue never block job collection or vice versa.
+
+To customize the search, edit these settings in your JSON file.
+
+- Add RSS/Atom sources with `"kind": "job"`. The collector uses the title and
+  feed content or description without fetching each listing page. For Teamtailor,
+  `"country": "Finland"` excludes entries with a conflicting country. If the
+  country field is absent, use a feed already scoped to your target area.
+  Remove `country` for worldwide results from that feed.
+- Use `"format": "ashby"` or `"format": "greenhouse"` for employer JSON
+  boards. Include `?content=true` on Greenhouse URLs for descriptions.
+  The country filter includes matching secondary offices and skips locations
+  without a matching country. Source limits apply after this filter.
+- `job_keywords` is separate from news topics. **Every group must match** the
+  title or feed text. A group matches its key or any one alias. For example,
+  `{"junior": ["trainee", "harjoittelija"], "technology": ["software", "ICT"]}`
+  matches “ICT-harjoittelija” but skips “Senior software engineer”.
+  The example sets `job_title_groups` to `["junior"]` so a senior job mentioning
+  junior colleagues in its description won't qualify. Use `[]` to search all
+  groups anywhere in the listing. Ollama checks the actual duties and level.
+- The example sets `evaluation.job_max_age_days` to 35 to catch longer
+  application periods. Omitting it uses 14 days. Publication dates are required.
+  Kuntarekry and Valtiolle application deadlines appear in UTC. Listings that
+  reach a known deadline are excluded from collection, pending work, preview
+  and sends, including retries. Other feeds may lack a structured deadline.
+  Check the original listing, especially after a delivery delay.
+
+For **live delivery**, complete [Discord setup](#discord-delivery), then give
+the same bot View Channel and Send Messages access to a second text channel.
+Keep the bot token and news channel ID exported. Job delivery checks that both
+channel IDs are valid and distinct before opening the database. It never falls
+back to the news channel.
+
+```bash
+# Skip the next two lines if you already loaded both channel IDs.
+read -r -p "Discord jobs channel ID: " DISCORD_JOBS_CHANNEL_ID
+export DISCORD_JOBS_CHANNEL_ID
+.venv/bin/python -m newsbot --jobs --deliver --limit-items 1
+```
+
+Omit `--limit-items 1` to send all due jobs. Existing news-only commands and
+configs do not need a jobs channel. Previews never require credentials.
+
+### LinkedIn and Duunitori
+
+The collector imports search alerts from these platforms. It never signs into
+either platform or fetches URLs from email. To receive matches, create
+Finland-wide alerts for your preferred searches. Good starting points are
+[software internships](https://fi.linkedin.com/jobs/software-intern-jobs),
+[IT trainees](https://fi.linkedin.com/jobs/trainee-it-jobs) and
+[IT-harjoittelija](https://duunitori.fi/tyopaikat?haku=it-harjoittelija).
+Enable email delivery in [LinkedIn job alerts](https://www.linkedin.com/help/linkedin/answer/a508396)
+and [Duunivahti](https://duunitori.fi/paikkavahti/uusi).
+Choose Finland on the platforms because titles alone may omit location.
+
+Choose one way to provide messages to each `--jobs` collection pass.
+
+- **Local files.** Save original email messages as `.eml` files in
+  `job-alerts/` next to the example config, or sync a dedicated Maildir there
+  (`new/` and `cur/`). Customize `job_alerts_dir` relative to the config file.
+  The directory and exported emails are ignored by Git.
+- **Automatic import via IMAP.** Route only these alerts to a dedicated
+  `JobAlerts` folder. This option requires a provider that permits password or
+  app-password IMAP login over TLS on port 993. Configure the following variables
+  in your local Bash session. Use your provider's server name and a dedicated
+  app password where supported.
+
+```bash
+export NEWSBOT_IMAP_HOST='imap.example.org'
+export NEWSBOT_IMAP_USER='your-mailbox@example.org'
+export NEWSBOT_IMAP_FOLDER='JobAlerts'
+read -r -s -p "IMAP app password: " NEWSBOT_IMAP_PASSWORD
+printf '\n'
+export NEWSBOT_IMAP_PASSWORD
+.venv/bin/python -m newsbot --jobs
+```
+
+IMAP runs only when `NEWSBOT_IMAP_HOST` is set. The bot selects the folder
+read-only and reads matching messages without marking them read. Use a simple
+folder name with letters, digits, underscores, periods, hyphens or slashes.
+Only use trusted messages. The sender domain check cannot authenticate mail.
+Alerts need a dated message from the provider and a direct HTTPS job link with
+a title. Tracking-only redirects, oversized emails (over 2 MB) and titles that
+lack a required group are skipped. The alert date controls recency and is
+labeled separately from a job posting date. Only the title and source go to
+Ollama. Accepted alerts display the title and canonical link without a generated
+summary. Full employer listings still receive normal summary verification.
+
 ## Evaluate pending content
 
 Run Ollama on your machine and select an installed model using `ollama.model` in
@@ -101,7 +209,7 @@ that waited too long cannot enter the delivery queue. Already queued and posted
 items are not reevaluated. Date-excluded existing pending items return to cooldown
 without a model call, so they do not permanently block priority reevaluation.
 
-The `evaluation` section configures `news_max_age_days`, `research_max_age_days`,
+The `evaluation` section configures `news_max_age_days`, `research_max_age_days`, `job_max_age_days`,
 and `rejection_cooldown_hours` (default 24). The `ollama` section configures `model`,
 `base_url` (default `http://localhost:11434`), `timeout_seconds`, and `context_tokens`.
 It also includes `think`, a boolean defaulting to `false`: supported models are
@@ -124,7 +232,7 @@ The required decision is a JSON object with exactly these fields:
   threshold based on a concrete title/excerpt connection.
 - Rejected items require `summary: null` and enter the configured cooldown.
 - Accepted partial news requires `summary: null` and keeps its access notice.
-- Accepted full news and paper abstracts receive a separate source-verification
+- Accepted full news, paper abstracts and job listings receive a separate source-verification
   pass before their summary or preview can enter the delivery queue. Summaries stay
   within 1500 characters and use the source language.
 - Source text is placed in a separate data message. Prompts instruct the model to
@@ -160,15 +268,24 @@ information novelty with previously posted coverage remains unimplemented.
 
 ## Discord delivery
 
+The bot sends messages on demand over HTTP. It can appear offline in the
+Discord member list because it does not keep a [Gateway connection](https://docs.discord.com/developers/events/gateway)
+open to publish its presence. Check the command output for delivery status.
+
 Create a Discord application and install its bot in your server. Give it **View
 Channels** and **Send Messages** access to the news text channel. Enable Developer
 Mode in Discord's settings, then right-click the news channel and copy its channel
 ID. See Discord's [bot setup guide](https://docs.discord.com/developers/quick-start/getting-started).
 Discord also documents [how to copy channel IDs](https://support.discord.com/hc/en-us/articles/206346498).
 
-The sender reads `DISCORD_BOT_TOKEN` and `DISCORD_NEWS_CHANNEL_ID` from the process
-environment. It does not automatically load `.env` files. In Bash, enter the values
-without putting the token into command history:
+The sender reads its token and channel IDs from the process environment.
+If you have the local Bash setup file in the project root, run `source .env`
+once per terminal session. It exports both channel IDs and prompts for the
+token with hidden input if needed. The file is ignored by Git and the bot
+does not load it automatically.
+
+Without that file, set the values manually in Bash without putting the token
+into command history.
 
 ```bash
 read -r -s -p "Discord bot token: " DISCORD_BOT_TOKEN
@@ -177,6 +294,29 @@ export DISCORD_BOT_TOKEN
 read -r -p "Discord news channel ID: " DISCORD_NEWS_CHANNEL_ID
 export DISCORD_NEWS_CHANNEL_ID
 ```
+
+In that same terminal, verify the bot token and the View Channel and Send
+Messages permissions for news and, if configured, jobs. This reads the
+[channel permissions](https://docs.discord.com/developers/resources/channel#get-channel-member-permissions)
+from Discord without posting messages or opening the database.
+
+```bash
+.venv/bin/python -m newsbot.check_discord
+```
+
+If the terminal stays blank, open a fresh Bash terminal and run
+`bash ~/Desktop/newsbot/check-discord.sh` (adjust for your checkout path).
+This Linux helper loads the local `.env` if present, waits for hidden token
+input if prompted, then runs the read-only check with a 30-second limit.
+It writes progress and the exit status to the git-ignored `discord-check.log`
+in the project root. The token prompt is outside the log. A token entered
+in the helper lasts only for that check.
+
+To **post one test message per configured channel** after all permission checks
+pass, run `bash check-discord.sh --send-test` from the project root. It uses
+the production sender and records the Discord message IDs in
+`discord-send-test.log`. It never opens the article database. Without this
+flag, the helper only performs read-only checks.
 
 Preview due ready messages locally first; this needs no credentials and sends no
 requests:
@@ -240,10 +380,10 @@ Run the tests from the repository root:
   URL. Duplicate collection preserves existing state.
 - `reject()` sets a cooldown expiration. `pending()` releases expired cooldowns.
 - `reset_cooldowns()` returns rejected articles to pending when preferences change.
-  They appear first in `pending()`, even after a restart. The future orchestration
-  layer must process them before collecting new content.
+  They appear first in `pending()` or `pending(jobs=True)`, even after a restart.
+  Collection waits for priority reevaluations in the selected queue.
 - `mark_ready()` persists the generated summary for delivery. Partial news must
-  queue without a summary; full articles and research abstracts require one unless
+  queue without a summary. Full articles, research abstracts and job postings require one unless
   explicitly queued with `summary_omitted=True` after verification exhaustion.
 - `defer_delivery()` retains a queued summary and schedules its next attempt.
 - `mark_posted()` must be called only after a successful Discord response.
@@ -254,12 +394,12 @@ Use `ArticleStore` as a context manager to close the connection. The database's
 parent directory must exist. A store connection is for one thread at a time, and
 database transactions should never wrap external HTTP or model calls.
 
-Records distinguish `full_article`, `partial_article`, and `research_abstract`.
-`delivery_notice` provides an access warning for partial news and an abstract-only
-label for paper previews. The future delivery layer must include these notices.
-Existing first-version databases migrate transactionally on opening, preserving
+Records distinguish `full_article`, `partial_article`, `research_abstract`,
+`job_posting` and `job_alert`. Delivery includes access, abstract or job notices.
+The first open migrates earlier databases transactionally to version 5, preserving
 metadata, cooldowns, summary queues, retry times, priority, and posted state.
 
 Storage does not verify Discord delivery itself. Sending and saving are separate
 operations: a crash after sending but before saving can still cause a duplicate.
-URL tracking variants are distinct unless the future collector normalizes them.
+Normalized URLs are unique across both queues. The first stored item retains its
+original kind and channel even if a different feed later lists the same URL.

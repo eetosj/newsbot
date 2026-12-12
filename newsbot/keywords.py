@@ -22,3 +22,9 @@ class KeywordMatcher:
     def match(self, text: str) -> tuple[str, ...]:
         normalized = _normalize(text)
         return tuple(key for key, pattern in self._patterns.items() if pattern.search(normalized))
+
+    def matching_terms(self, text: str) -> dict[str, list[str]]:
+        """Only the exact normalized alternatives present, grouped by configured topic."""
+        normalized = _normalize(text)
+        return {key: sorted(set(pattern.findall(normalized)))
+                for key, pattern in self._patterns.items()}

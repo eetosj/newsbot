@@ -170,6 +170,14 @@ class CollectionTests(unittest.TestCase):
 
 
 class TextAndConfigTests(unittest.TestCase):
+    def test_bad_source_urls_and_names_are_configuration_errors(self):
+        for value in (None, "https://[bad", "https://example.org:bad",
+                      "https://:password@example.org/", "https://bad host/"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                FeedSource("Example", value)
+        with self.assertRaises(ValueError):
+            FeedSource(None, "https://example.org/")
+
     def test_aliases_case_and_word_boundaries(self):
         matcher = KeywordMatcher({"ai": ["artificial intelligence", "tekoäly"]})
         for text in ("AI research", "ARTIFICIAL\n INTELLIGENCE", "Uusi tekoäly", "AI-based"):

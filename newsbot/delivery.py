@@ -8,10 +8,11 @@ import os
 import time
 from dataclasses import dataclass, field
 from datetime import timedelta, timezone
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .articles import Article
+from .articles import Article, ContentKind
 from .recency import utc_now
 from .storage import ArticleStore
 
@@ -49,23 +50,39 @@ def _snowflake(value) -> bool:
 class DiscordSettings:
     token: str = field(repr=False)
     channel_id: str
+    jobs: bool = False
 
     def __post_init__(self):
         if not self.token or any(c.isspace() for c in self.token):
             raise ValueError("DISCORD_BOT_TOKEN must be a nonempty token without whitespace")
         if not _snowflake(self.channel_id):
-            raise ValueError("DISCORD_NEWS_CHANNEL_ID must be a positive Discord channel ID")
+            setting = "DISCORD_JOBS_CHANNEL_ID" if self.jobs else "DISCORD_NEWS_CHANNEL_ID"
+            raise ValueError(f"{setting} must be a positive Discord channel ID")
 
     @classmethod
-    def from_environment(cls):
-        return cls(os.environ.get("DISCORD_BOT_TOKEN", ""),
-                   os.environ.get("DISCORD_NEWS_CHANNEL_ID", ""))
+    def from_environment(cls, *, jobs: bool = False):
+        news_id = os.environ.get("DISCORD_NEWS_CHANNEL_ID", "")
+        jobs_id = os.environ.get("DISCORD_JOBS_CHANNEL_ID", "")
+        settings = cls(os.environ.get("DISCORD_BOT_TOKEN", ""), jobs_id if jobs else news_id, jobs)
+        if jobs:
+            if not _snowflake(news_id):
+                raise ValueError("Set DISCORD_NEWS_CHANNEL_ID to verify the jobs channel is separate")
+            if int(news_id) == int(jobs_id):
+                raise ValueError("DISCORD_JOBS_CHANNEL_ID must differ from DISCORD_NEWS_CHANNEL_ID")
+        return settings
 
 
 def format_message(article: Article) -> str:
     parts = [article.title.strip()]
+    alert = article.content_kind == ContentKind.JOB_ALERT
+    if article.content_kind.is_job:
+        parts.append(f"Job alert · {article.source}" if alert else f"Job listing · {article.source}")
     if article.published_at is not None:
-        parts.append(article.published_at.astimezone(timezone.utc).strftime("%Y-%m-%d"))
+        date = article.published_at.astimezone(timezone.utc).strftime("%Y-%m-%d")
+        parts.append(f"Alert sent {date} UTC" if alert else date)
+    if article.application_deadline is not None:
+        deadline = article.application_deadline.astimezone(timezone.utc)
+        parts.append(f"Apply by {deadline:%Y-%m-%d %H:%M} UTC")
     if article.summary:
         parts.append(article.summary.strip())
     if article.delivery_notice:
@@ -115,9 +132,19 @@ class DiscordClient:
         self.settings = settings
 
     def send(self, article: Article) -> SendReceipt:
-        content = format_message(article)
+        if article.content_kind.is_job != self.settings.jobs:
+            raise DeliverySetupError("Item does not belong in this Discord channel")
+        return self._send_message(format_message(article), article.url)
+
+    def send_test(self) -> SendReceipt:
+        """One explicit, mention-free probe per channel, independent of the queues."""
+        label = "jobs" if self.settings.jobs else "news"
+        return self._send_message(f"Newsbot delivery test · {label} channel. No action needed.",
+                                  "newsbot-delivery-test")
+
+    def _send_message(self, content: str, identity: str) -> SendReceipt:
         # Discord deduplicates matching nonces over a short window, not forever.
-        nonce = hashlib.sha256((self.settings.channel_id + "\n" + article.url).encode()).hexdigest()[:24]
+        nonce = hashlib.sha256((self.settings.channel_id + "\n" + identity).encode()).hexdigest()[:24]
         payload = {"content": content, "allowed_mentions": {"parse": []},
                    "nonce": nonce, "enforce_nonce": True}
         request = Request(
@@ -137,7 +164,7 @@ class DiscordClient:
                     data = json.loads(error.read(10000))
                     if isinstance(data, dict):
                         wait = max(wait, _seconds(data.get("retry_after")))
-                except (ValueError, UnicodeError, OSError):
+                except (ValueError, UnicodeError, OSError, HTTPException):
                     pass
                 finally:
                     error.close()
@@ -150,7 +177,7 @@ class DiscordClient:
             guidance = {401: "Invalid bot token", 403: "Bot lacks channel permissions",
                         404: "Channel not found or inaccessible"}
             raise DeliverySetupError(guidance.get(code, f"Discord rejected the message (HTTP {code})")) from None
-        except (URLError, TimeoutError, OSError):
+        except (URLError, TimeoutError, OSError, HTTPException):
             # Do not log raw request/error data containing credentials.
             raise RetryableDeliveryError("Discord connection failed") from None
         if status not in (200, 201):
@@ -195,12 +222,13 @@ class Delivery:
             logger.info("Discord delivery paused until %s", until.isoformat())
             result.paused = True
             return result
-        items = self.store.ready(now=self.clock())
-        if limit is not None:
-            items = items[:limit]
+        items = self.store.ready(now=self.clock(), jobs=self.settings.jobs, limit=limit)
         for article in items:
             result.examined += 1
             for attempt in range(len(RETRY_DELAYS) + 1):
+                if article.application_deadline and article.application_deadline <= self.clock():
+                    logger.info("Application period ended before send: %s", article.url)
+                    break
                 try:
                     receipt = self.client.send(article)
                 except RetryableDeliveryError as error:

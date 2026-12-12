@@ -1,42 +1,72 @@
-# News and research source candidates
+# News, research and job sources
 
-Researched 2026-10-09. Initial configuration now enables Yle, Ars Technica, The Guardian, and arXiv. HS, io-tech, and Quanta remain candidates.
-The learner requested Yle and HS; the other publications are suggestions.
-Documented feeds still need actual fetch/parser checks before integration.
+The example uses 14 news and research feeds and 11 job sources. Edit
+[config.example.json](config.example.json) or copy it to `config.json` and
+pass `--config config.json` to collection and evaluation.
 
-| Source | Role | Evidence and limitations |
+## News and research
+
+| Source | Coverage | Feed or reference |
 | --- | --- | --- |
-| Yle | Finnish general and science news | [Official RSS directory](https://yle.fi/rss) lists current general, science, and English feeds. |
-| Helsingin Sanomat | Requested Finnish general/science source | Browsing could not retrieve its homepage or proposed RSS endpoint. Current feed support and article access remain unverified. |
-| io-tech | Finnish technology, especially hardware | [Site](https://www.io-tech.fi/) exposes article text. Its [forum](https://bbs.io-tech.fi/threads/palautetta-io-tech-fi-sivustosta-uutiset-ja-artikkelit-v0-1.7548/page-2) links `https://www.io-tech.fi/feed/`; actual feed fetch remains untested. |
-| Ars Technica | English technology and science | [Official feed directory](https://arstechnica.com/rss-feeds/). [Subscription features](https://arstechnica.com/subscribe/) include full-text RSS; do not assume public feeds contain full articles. |
-| The Guardian | English general, technology, and science | [Official RSS guide](https://www.theguardian.com/help/feeds). Website and app access differ; [publisher explanation](https://www.theguardian.com/help/insideguardian/2023/mar/22/an-update-on-reader-support-via-the-app) describes open website journalism. Actual extraction still needs checking. |
-| Quanta Magazine | Mathematics, computer science, and science journalism | [About](https://www.quantamagazine.org/about/). Candidate worth investigating; attempted feed endpoint could not be validated by browsing. |
-| arXiv | New computer science, AI, mathematics, and statistics papers | [RSS/Atom documentation](https://info.arxiv.org/help/rss.html) supports subject-specific feeds. [About](https://info.arxiv.org/about/index.html) documents open access and clarifies that arXiv itself does not peer-review submissions. |
+| Yle | Finnish general news, science and English-language reporting on Finland | [Feed directory](https://yle.fi/rss) |
+| io-tech | Finnish technology and hardware coverage | [RSS](https://www.io-tech.fi/feed/) |
+| BBC Technology | Technology reporting and public policy | [RSS](https://feeds.bbci.co.uk/news/technology/rss.xml) |
+| IEEE Spectrum | Engineering, emerging technologies and expert commentary | [RSS](https://spectrum.ieee.org/feeds/feed.rss) |
+| MIT News | AI research reported by the university | [RSS](https://news.mit.edu/rss/topic/artificial-intelligence2) |
+| Quanta Magazine | Mathematics, computer science and basic science | [RSS](https://www.quantamagazine.org/feed/) |
+| Ars Technica | Technology, policy and science | [Feed directory](https://arstechnica.com/rss-feeds/) |
+| The Guardian | International, technology and science reporting | [RSS guide](https://www.theguardian.com/help/feeds) |
+| arXiv | AI, machine learning and mathematics preprints | [RSS documentation](https://info.arxiv.org/help/rss.html) |
 
-## Research-paper decision still open
+MIT News is an institutional source. Treat its reporting as coming from the
+university involved. IEEE Spectrum also publishes opinion pieces. The model
+is asked to preserve attribution. The arXiv feeds provide abstract previews
+only. A preprint's appearance on [arXiv](https://info.arxiv.org/about/index.html)
+does not establish peer review.
 
-The learner wants research papers processed too and explicitly permits labeled
-abstract-based previews. A feed abstract is not the full paper. Full-paper HTML/PDF
-retrieval remains outside the proposed initial collection step.
+Helsingin Sanomat remains a candidate. The tested feed endpoint returned
+HTTP 404 on 2026-12-12. News pages can be inaccessible even if a feed works.
+In that case the bot uses the headline and excerpt with an access notice.
 
-## Other source researched
+## Job feeds
 
-[ScienceDaily](https://www.sciencedaily.com/newsfeeds.htm) documents science feeds
-with headlines, summaries, and links. It is an additional candidate if broader
-science coverage is wanted; not selected.
+The example targets tech internships and junior roles across Finland.
 
-## Integration verification
+| Source | Coverage | Publication and location data |
+| --- | --- | --- |
+| [Valtiolle](https://valtiolle.fi/fi/tyopaikat/?format=rss) | State jobs and internships | RSS publication and application deadline |
+| [Kuntarekry](https://kuntarekry.fi/fi/tyopaikat/?format=rss) | Municipal and regional employers | RSS publication and application deadline |
+| [NAPA](https://jobs.napa.fi/jobs.rss) and [Vuono Group](https://vuonogroup.teamtailor.com/jobs.rss) | Maritime software, software consulting and data | Teamtailor RSS publication, city and country when present |
+| [Ashby](https://developers.ashbyhq.com/docs/public-job-posting-api) | Reaktor, ICEYE, Supercell, Hoxhunt and Verda | Listed openings with `publishedAt`, primary and secondary office countries |
+| [Greenhouse](https://developers.greenhouse.io/job-board.html) | Wolt and Smartly | `first_published`, location and optional application deadline |
 
-The initial collector configuration is in `config.example.json`. During the live
-trial, Yle's feed parsed, but article retrieval stalled and the trial was
-interrupted. The complete source set is not yet verified end to end. Local fixture
-and migration tests pass. Publication access can differ from feed availability.
+The public-sector feeds expose `kr:enddate` with a UTC offset. They lack
+structured country data, so Finnish coverage relies on the choice of feed.
+See the [Kuntarekry employer guide, section 4.1](https://kuntarekry.fi/site/assets/files/157676/kuntarekry_fi_tyonantajan_kayttoopas.pdf#page=17)
+for search-specific RSS feeds and [Teamtailor’s RSS guide](https://support.teamtailor.com/en/articles/11171756-rss-feed-how-to-guide)
+for other employers. Collection reads one response per source. It does not
+monitor withdrawal of previously queued vacancies or submit applications.
 
-## IPv4 validation
+## LinkedIn and Duunitori
 
-After diagnosing unreachable IPv6 connections, the collector now defaults to
-IPv4 (`http.address_family` can be set to `auto`). A live ten-item-per-feed check
-loaded all eight configured feeds and inspected 80 items in about 39 seconds,
-saving 14 news articles and 3 abstracts with zero source errors. Verification
-used a temporary database. HS, io-tech, and Quanta remain separate candidates.
+The [email integration](README.md#linkedin-and-duunitori) imports title and
+link from [LinkedIn alerts](https://www.linkedin.com/help/linkedin/answer/a508396)
+and [Duunivahti](https://duunitori.fi/paikkavahti/uusi). It does not scrape
+platform pages or require browser cookies. See [LinkedIn’s agreement](https://www.linkedin.com/legal/user-agreement)
+and [Duunitori’s terms](https://duunitori.fi/compliance/en/terms-of-service).
+Configure country and other location filters on each platform. Listings
+advertised on different sites with different URLs can appear more than once.
+
+## Verification on 2026-12-12
+
+- A five-item-per-source trial across all 14 news and research feeds checked
+  60 entries and stored 21 candidates. Both arXiv feeds returned no entries
+  during this trial. An earlier live run on the original feeds stored three
+  abstracts.
+- The 11 job sources returned 908 entries after employer country filters.
+  The example title and keyword filters retained 13 candidates. Both collection
+  passes used temporary SQLite databases and reported zero source errors.
+- LinkedIn and Duunitori imports were tested using sample emails with real
+  listing URLs. The local model accepted both title-only alerts and produced
+  link previews. The IMAP test used a simulated mailbox. Provider templates
+  and live mailbox access need checking with the user's own alerts.

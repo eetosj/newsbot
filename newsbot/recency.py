@@ -19,8 +19,12 @@ def exclusion_reason(published_at: datetime | None, kind: ContentKind,
     age = now - published_at
     if age < timedelta(0):
         return "Publication date is in the future"
-    days = (config.research_max_age_days if kind == ContentKind.RESEARCH_ABSTRACT
-            else config.news_max_age_days)
+    if kind.is_job:
+        days = config.job_max_age_days
+    elif kind == ContentKind.RESEARCH_ABSTRACT:
+        days = config.research_max_age_days
+    else:
+        days = config.news_max_age_days
     if age > timedelta(days=days):
         return f"Publication is older than the configured {days:g}-day limit"
     return None

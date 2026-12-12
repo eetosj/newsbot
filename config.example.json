@@ -5,12 +5,38 @@
     "computer science": ["tietojenkäsittelytiede", "tietojenkäsittelytieteen"],
     "mathematics": ["math", "maths", "matematiikka", "matematiikan", "matematiikkaa"]
   },
+  "job_alerts_dir": "job-alerts",
+  "job_title_groups": ["junior"],
+  "job_keywords": {
+    "junior": [
+      "intern", "internship", "trainee", "entry level", "entry-level", "graduate program",
+      "graduate engineer", "new grad", "early career", "kesätyöpaikka", "kesätyöntekijää",
+      "summer job", "summer trainee", "summer software developer", "juniori", "harjoittelija",
+      "harjoittelijaa", "harjoittelijaksi", "harjoittelu", "korkeakouluharjoittelija",
+      "opintoharjoittelu", "opiskeluharjoittelu", "juniorikehittäjä", "junioriohjelmistokehittäjä",
+      "korkeakouluharjoittelijaa", "kesäharjoittelija", "kesätyö", "kesätyöntekijä",
+      "vastavalmistunut", "praktikant", "sommarjobb"
+    ],
+    "technology": [
+      "software", "developer", "programming", "ICT", "IT", "IT support", "test automation",
+      "data center", "computer science", "cloud engineer", "full stack", "frontend", "backend",
+      "IT operations", "systems administration", "data engineer", "data science", "data scientist",
+      "data analyst", "AI", "machine learning", "cybersecurity", "cloud", "DevOps", "embedded",
+      "Python", "Java", "JavaScript", "SQL", "ohjelmistokehitys", "ohjelmistokehittäjä",
+      "ohjelmointi", "sovelluskehittäjä", "tietotekniikka", "tietohallinto", "tietohallinnon",
+      "juniorikehittäjä", "junioriohjelmistokehittäjä", "ohjelmistotestaaja", "peliohjelmoija",
+      "data centre", "network engineer", "hardware", "datakeskus", "pilvipalvelut", "fullstack",
+      "tietoturva", "tietoturvan", "testaus", "testiautomaatio", "järjestelmäasiantuntija",
+      "kyberturvallisuus", "tekoäly", "koneoppiminen", "data-analytiikka"
+    ]
+  },
   "http": {
     "address_family": "ipv4"
   },
   "evaluation": {
     "news_max_age_days": 3,
     "research_max_age_days": 14,
+    "job_max_age_days": 35,
     "rejection_cooldown_hours": 24
   },
   "ollama": {
@@ -23,11 +49,28 @@
   "sources": [
     {"name": "Yle", "url": "https://yle.fi/rss/uutiset/tuoreimmat"},
     {"name": "Yle Tiede", "url": "https://yle.fi/rss/t/18-819/fi"},
+    {"name": "Yle News", "url": "https://yle.fi/rss/news"},
+    {"name": "io-tech", "url": "https://www.io-tech.fi/feed/"},
+    {"name": "BBC Technology", "url": "https://feeds.bbci.co.uk/news/technology/rss.xml"},
+    {"name": "MIT News AI", "url": "https://news.mit.edu/rss/topic/artificial-intelligence2"},
+    {"name": "Quanta Magazine", "url": "https://www.quantamagazine.org/feed/"},
+    {"name": "IEEE Spectrum", "url": "https://spectrum.ieee.org/feeds/feed.rss"},
     {"name": "Ars Technica", "url": "https://feeds.arstechnica.com/arstechnica/index"},
     {"name": "The Guardian", "url": "https://www.theguardian.com/international/rss"},
     {"name": "The Guardian Technology", "url": "https://www.theguardian.com/technology/rss"},
     {"name": "The Guardian Science", "url": "https://www.theguardian.com/science/rss"},
     {"name": "arXiv AI and ML", "url": "https://rss.arxiv.org/rss/cs.AI+cs.LG+stat.ML", "kind": "research"},
-    {"name": "arXiv Mathematics", "url": "https://rss.arxiv.org/rss/math", "kind": "research"}
+    {"name": "arXiv Mathematics", "url": "https://rss.arxiv.org/rss/math", "kind": "research"},
+    {"name": "Valtiolle", "url": "https://valtiolle.fi/fi/tyopaikat/?format=rss", "kind": "job", "country": "Finland"},
+    {"name": "Kuntarekry", "url": "https://kuntarekry.fi/fi/tyopaikat/?format=rss", "kind": "job", "country": "Finland"},
+    {"name": "NAPA", "url": "https://jobs.napa.fi/jobs.rss", "kind": "job", "country": "Finland"},
+    {"name": "Vuono Group", "url": "https://vuonogroup.teamtailor.com/jobs.rss", "kind": "job", "country": "Finland"},
+    {"name": "Reaktor", "url": "https://api.ashbyhq.com/posting-api/job-board/Reaktor", "kind": "job", "format": "ashby", "country": "Finland"},
+    {"name": "ICEYE", "url": "https://api.ashbyhq.com/posting-api/job-board/iceye", "kind": "job", "format": "ashby", "country": "Finland"},
+    {"name": "Supercell", "url": "https://api.ashbyhq.com/posting-api/job-board/supercell", "kind": "job", "format": "ashby", "country": "Finland"},
+    {"name": "Hoxhunt", "url": "https://api.ashbyhq.com/posting-api/job-board/hoxhunt", "kind": "job", "format": "ashby", "country": "Finland"},
+    {"name": "Verda", "url": "https://api.ashbyhq.com/posting-api/job-board/verda", "kind": "job", "format": "ashby", "country": "Finland"},
+    {"name": "Wolt", "url": "https://boards-api.greenhouse.io/v1/boards/wolt/jobs?content=true", "kind": "job", "format": "greenhouse", "country": "Finland"},
+    {"name": "Smartly", "url": "https://boards-api.greenhouse.io/v1/boards/smartlyio/jobs?content=true", "kind": "job", "format": "greenhouse", "country": "Finland"}
   ]
 }

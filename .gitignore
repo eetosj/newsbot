@@ -17,6 +17,8 @@ dist/
 .env.*
 !.env.example
 config.json
+job-alerts/
+*.eml
 .aws/
 
 # Runtime data

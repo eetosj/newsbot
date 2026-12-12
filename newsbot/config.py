@@ -8,8 +8,14 @@ from urllib.parse import urlsplit
 
 
 def http_url(value: str) -> bool:
-    parsed = urlsplit(value)
-    return parsed.scheme in {"http", "https"} and bool(parsed.hostname) and not parsed.username
+    if not isinstance(value, str) or any(c.isspace() for c in value):
+        return False
+    try:
+        parsed = urlsplit(value)
+        return (parsed.scheme in {"http", "https"} and bool(parsed.hostname)
+                and parsed.username is None and parsed.port != 0)
+    except ValueError:
+        return False
 
 
 @dataclass(frozen=True)
@@ -18,12 +24,19 @@ class FeedSource:
     url: str
     kind: str = "news"
     enabled: bool = True
+    country: str | None = None
+    format: str = "feed"
 
     def __post_init__(self):
-        if not self.name.strip() or not http_url(self.url):
+        if not isinstance(self.name, str) or not self.name.strip() or not http_url(self.url):
             raise ValueError("Each source needs a name and an HTTP(S) feed URL")
-        if self.kind not in {"news", "research"}:
-            raise ValueError("Source kind must be news or research")
+        if self.kind not in {"news", "research", "job"}:
+            raise ValueError("Source kind must be news, research or job")
+        if self.format != "feed" and (self.kind != "job" or self.format not in {"ashby", "greenhouse"}):
+            raise ValueError("Only job sources support ashby or greenhouse in place of feed")
+        if self.country is not None and (self.kind != "job" or not isinstance(self.country, str)
+                                         or not self.country.strip()):
+            raise ValueError("country must be a nonempty string on a job source")
         if not isinstance(self.enabled, bool):
             raise ValueError("Source enabled must be a boolean")
 
@@ -39,9 +52,11 @@ class EvaluationConfig:
     news_max_age_days: float = 3
     research_max_age_days: float = 14
     rejection_cooldown_hours: float = 24
+    job_max_age_days: float = 14
 
     def __post_init__(self):
-        for name in ("news_max_age_days", "research_max_age_days", "rejection_cooldown_hours"):
+        for name in ("news_max_age_days", "research_max_age_days", "job_max_age_days",
+                     "rejection_cooldown_hours"):
             _positive_number(getattr(self, name), name)
 
 
@@ -84,30 +99,50 @@ class CollectionConfig:
     evaluation: EvaluationConfig = field(default_factory=EvaluationConfig)
     ollama: OllamaConfig = field(default_factory=OllamaConfig)
     http: HttpConfig = field(default_factory=HttpConfig)
+    job_keywords: dict[str, list[str]] = field(default_factory=dict)
+    job_alerts_dir: Path | None = None
+    job_title_groups: tuple[str, ...] = ()
 
 
-def load_config(path: str | Path) -> CollectionConfig:
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if not isinstance(data, dict):
-        raise ValueError("Configuration must be a JSON object")
-    keywords = data.get("keywords")
+def _keyword_groups(keywords, name: str) -> dict[str, list[str]]:
     if not isinstance(keywords, dict) or not keywords:
-        raise ValueError("keywords must be a nonempty dictionary")
+        raise ValueError(f"{name} must be a nonempty dictionary")
     for key, synonyms in keywords.items():
         if not isinstance(key, str) or not key.strip():
             raise ValueError("Keyword keys must be nonempty strings")
         if (not isinstance(synonyms, list)
                 or any(not isinstance(term, str) or not term.strip() for term in synonyms)):
             raise ValueError("Each keyword must map to a list of nonempty synonyms")
+    return keywords
+
+
+def load_config(path: str | Path) -> CollectionConfig:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("Configuration must be a JSON object")
+    keywords = _keyword_groups(data.get("keywords"), "keywords")
     sources = data.get("sources")
     if not isinstance(sources, list):
         raise ValueError("sources must be a list")
     if any(not isinstance(source, dict) for source in sources):
         raise ValueError("Each source must be an object")
+    feeds = tuple(FeedSource(**source) for source in sources)
+    job_keywords = {}
+    alerts = data.get("job_alerts_dir")
+    if alerts is not None:
+        if not isinstance(alerts, str) or not alerts.strip():
+            raise ValueError("job_alerts_dir must be a nonempty directory path")
+        alerts = Path(path).parent / Path(alerts).expanduser()
+    if "job_keywords" in data or alerts or any(s.enabled and s.kind == "job" for s in feeds):
+        job_keywords = _keyword_groups(data.get("job_keywords"), "job_keywords")
+    title_groups = data.get("job_title_groups", [])
+    if not isinstance(title_groups, list) or not all(
+            isinstance(key, str) and key in job_keywords for key in title_groups):
+        raise ValueError("job_title_groups must list keys from job_keywords")
     evaluation = data.get("evaluation", {})
     ollama = data.get("ollama", {})
     http = data.get("http", {})
     if not all(isinstance(section, dict) for section in (evaluation, ollama, http)):
         raise ValueError("evaluation, ollama, and http must be objects")
-    return CollectionConfig(tuple(FeedSource(**source) for source in sources), keywords,
-                            EvaluationConfig(**evaluation), OllamaConfig(**ollama), HttpConfig(**http))
+    return CollectionConfig(feeds, keywords, EvaluationConfig(**evaluation), OllamaConfig(**ollama),
+                            HttpConfig(**http), job_keywords, alerts, tuple(title_groups))

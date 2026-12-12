@@ -6,6 +6,7 @@ import unittest
 from contextlib import redirect_stdout
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from http.client import IncompleteRead
 from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
@@ -103,7 +104,8 @@ class DiscordClientTests(unittest.TestCase):
         self.assertEqual(receipt, SendReceipt("987654321"))
 
     def test_connection_and_server_errors_are_retryable_without_secret_logs(self):
-        for failure in (URLError(SETTINGS.token), TimeoutError(SETTINGS.token), http_error(503)):
+        for failure in (URLError(SETTINGS.token), TimeoutError(SETTINGS.token),
+                        IncompleteRead(b"partial body"), http_error(503)):
             with self.subTest(type=type(failure)), patch("newsbot.delivery._open", side_effect=failure):
                 with self.assertRaises(RetryableDeliveryError) as caught:
                     self.client.send(item())

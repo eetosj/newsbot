@@ -8,6 +8,13 @@ from types import TracebackType
 from .articles import Article, ArticleStatus, ContentKind
 
 
+# Apply the same selection before ordering and limiting both work queues.
+_QUEUE_FILTER = """
+    (content_kind IN ('job_posting', 'job_alert')) = :jobs
+    AND (application_deadline IS NULL OR application_deadline > :now)
+"""
+
+
 def _timestamp(value: datetime | None) -> str | None:
     if value is None:
         return None
@@ -22,7 +29,8 @@ def _now(value: datetime | None) -> str:
 
 def _article(row: sqlite3.Row) -> Article:
     data = dict(row)
-    for field in ("published_at", "posted_at", "cooldown_until", "next_delivery_attempt"):
+    for field in ("published_at", "posted_at", "cooldown_until", "next_delivery_attempt",
+                  "application_deadline"):
         data[field] = datetime.fromisoformat(data[field]) if data[field] else None
     data["status"] = ArticleStatus(data["status"])
     data["content_kind"] = ContentKind(data["content_kind"])
@@ -52,7 +60,7 @@ class ArticleStore:
         self._connection.execute("BEGIN IMMEDIATE")
         with self._connection:
             version = self._connection.execute("PRAGMA user_version").fetchone()[0]
-            if version > 3:
+            if version > 5:
                 raise ValueError("Database schema is newer than this application")
             exists = self._connection.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'articles'"
@@ -60,23 +68,24 @@ class ArticleStore:
             columns = {row["name"] for row in self._connection.execute(
                 "PRAGMA table_info(articles)"
             )}
-            if exists and "summary_omitted" not in columns:
-                self._create_table("articles_v3")
+            if exists and version < 5:
+                self._create_table("articles_v5")
                 names = ("url, title, source, content, published_at, summary, status, "
                          "posted_at, cooldown_until, next_delivery_attempt, reevaluation_priority")
-                if "content_kind" in columns:
-                    names += ", content_kind"
+                for column in ("content_kind", "summary_omitted", "application_deadline"):
+                    if column in columns:
+                        names += ", " + column
                 self._connection.execute(
-                    f"INSERT INTO articles_v3 ({names}) SELECT {names} FROM articles ORDER BY rowid"
+                    f"INSERT INTO articles_v5 ({names}) SELECT {names} FROM articles ORDER BY rowid"
                 )
                 self._connection.execute("DROP TABLE articles")
-                self._connection.execute("ALTER TABLE articles_v3 RENAME TO articles")
+                self._connection.execute("ALTER TABLE articles_v5 RENAME TO articles")
             elif not exists:
                 self._create_table("articles")
             self._connection.execute(
                 "CREATE INDEX IF NOT EXISTS articles_status ON articles(status)"
             )
-            self._connection.execute("PRAGMA user_version = 3")
+            self._connection.execute("PRAGMA user_version = 5")
             self._connection.execute("""
                 CREATE TABLE IF NOT EXISTS delivery_cooldowns (
                     channel_id TEXT PRIMARY KEY NOT NULL,
@@ -102,14 +111,17 @@ class ArticleStore:
                     reevaluation_priority INTEGER NOT NULL DEFAULT 0
                         CHECK (reevaluation_priority IN (0, 1)),
                     content_kind TEXT NOT NULL DEFAULT 'full_article'
-                        CHECK (content_kind IN ('full_article', 'partial_article', 'research_abstract')),
+                        CHECK (content_kind IN ('full_article', 'partial_article',
+                                                'research_abstract', 'job_posting', 'job_alert')),
                     summary_omitted INTEGER NOT NULL DEFAULT 0 CHECK (summary_omitted IN (0, 1)),
+                    application_deadline TEXT
+                        CHECK (application_deadline IS NULL OR content_kind = 'job_posting'),
                     CHECK (summary_omitted = 0 OR (summary IS NULL
-                           AND content_kind != 'partial_article' AND status IN ('ready', 'posted'))),
+                           AND content_kind NOT IN ('partial_article', 'job_alert') AND status IN ('ready', 'posted'))),
                     CHECK ((status = 'posted') = (posted_at IS NOT NULL)),
                     CHECK ((status = 'cooldown') = (cooldown_until IS NOT NULL)),
-                    CHECK (content_kind != 'partial_article' OR summary IS NULL),
-                    CHECK (status NOT IN ('ready', 'posted') OR content_kind = 'partial_article'
+                    CHECK (content_kind NOT IN ('partial_article', 'job_alert') OR summary IS NULL),
+                    CHECK (status NOT IN ('ready', 'posted') OR content_kind IN ('partial_article', 'job_alert')
                            OR summary_omitted = 1
                            OR (summary IS NOT NULL AND length(trim(summary)) > 0)),
                     CHECK (next_delivery_attempt IS NULL OR status = 'ready')
@@ -137,10 +149,12 @@ class ArticleStore:
             raise ValueError("New articles must be pending without processing state")
         with self._connection:
             cursor = self._connection.execute("""
-                INSERT INTO articles (url, title, source, content, published_at, content_kind)
-                VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(url) DO NOTHING
+                INSERT INTO articles (url, title, source, content, published_at, content_kind,
+                                      application_deadline)
+                VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(url) DO NOTHING
             """, (article.url, article.title, article.source, article.content,
-                  _timestamp(article.published_at), ContentKind(article.content_kind).value))
+                  _timestamp(article.published_at), ContentKind(article.content_kind).value,
+                  _timestamp(article.application_deadline)))
         return cursor.rowcount == 1
 
     def get(self, url: str) -> Article | None:
@@ -149,22 +163,20 @@ class ArticleStore:
         ).fetchone()
         return _article(row) if row else None
 
-    def pending(self, *, now: datetime | None = None) -> list[Article]:
-        """Release expired cooldowns, then return reevaluations before new items.
-
-        The future collector must drain priority reevaluations before collecting
-        new content to enforce the preference-change ordering requirement.
-        """
+    def pending(self, *, now: datetime | None = None, jobs: bool = False,
+                limit: int | None = None) -> list[Article]:
+        """Release expired cooldowns and prioritize reevaluations in this queue."""
+        params = {"now": _now(now), "jobs": jobs}
         with self._connection:
-            self._connection.execute("""
+            self._connection.execute(f"""
                 UPDATE articles SET status = 'pending', cooldown_until = NULL,
                     reevaluation_priority = 1
-                WHERE status = 'cooldown' AND cooldown_until <= ?
-            """, (_now(now),))
-        return self._select("""
-            SELECT * FROM articles WHERE status = 'pending'
+                WHERE status = 'cooldown' AND cooldown_until <= :now AND {_QUEUE_FILTER}
+            """, params)
+        return self._select(f"""
+            SELECT * FROM articles WHERE status = 'pending' AND {_QUEUE_FILTER}
             ORDER BY reevaluation_priority DESC, rowid
-        """)
+        """, params, limit)
 
     def reset_cooldowns(self) -> int:
         """Call when preferences change; posted and ready articles stay intact."""
@@ -191,26 +203,27 @@ class ArticleStore:
         item = self.get(url)
         if item is None:
             raise KeyError(url)
-        if item.content_kind == ContentKind.PARTIAL_ARTICLE:
+        if item.content_kind.link_only:
             if summary is not None or summary_omitted:
-                raise ValueError("Partial news must not have an AI summary")
+                raise ValueError("Partial news and job alerts cannot have an AI summary")
         elif summary_omitted:
             if summary is not None:
                 raise ValueError("An omitted summary must be null")
         elif summary is None or not summary.strip():
-            raise ValueError("Full articles and abstract previews require a summary")
+            raise ValueError("Full articles, abstract previews and jobs require a summary")
         self._transition("""
             UPDATE articles SET status = 'ready', summary = ?, summary_omitted = ?,
                 reevaluation_priority = 0
             WHERE url = ? AND status = 'pending'
         """, (summary, int(summary_omitted), url), url, ArticleStatus.PENDING)
 
-    def ready(self, *, now: datetime | None = None) -> list[Article]:
-        return self._select("""
-            SELECT * FROM articles WHERE status = 'ready'
-                AND (next_delivery_attempt IS NULL OR next_delivery_attempt <= ?)
+    def ready(self, *, now: datetime | None = None, jobs: bool = False,
+              limit: int | None = None) -> list[Article]:
+        return self._select(f"""
+            SELECT * FROM articles WHERE status = 'ready' AND {_QUEUE_FILTER}
+                AND (next_delivery_attempt IS NULL OR next_delivery_attempt <= :now)
             ORDER BY rowid
-        """, (_now(now),))
+        """, {"now": _now(now), "jobs": jobs}, limit)
 
     def defer_delivery(self, url: str, *, until: datetime) -> None:
         """Keep the summary queued after a failed send; do not mark it posted."""
@@ -243,7 +256,12 @@ class ArticleStore:
             WHERE url = ? AND status = 'ready'
         """, (_now(at), url), url, ArticleStatus.READY)
 
-    def _select(self, sql: str, parameters: tuple = ()) -> list[Article]:
+    def _select(self, sql: str, parameters: dict, limit: int | None) -> list[Article]:
+        if limit is not None:
+            if limit < 1:
+                raise ValueError("Queue limit must be positive")
+            sql += " LIMIT :limit"
+            parameters["limit"] = limit
         return [_article(row) for row in self._connection.execute(sql, parameters)]
 
     def _transition(self, sql: str, parameters: tuple, url: str,

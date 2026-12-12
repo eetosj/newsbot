@@ -39,3 +39,26 @@ Evaluate a small batch with the configured default:
 This evaluates the default database. No Discord or Telegram messages are sent by
 evaluation. These two samples establish functional operation; broader relevance
 and summary quality still need review.
+
+## Job evaluation check
+
+On 2026-12-12, a temporary queue held three Finnish Valtiolle candidates.
+With the example job groups, `qwen3-instruct-local` accepted two technical
+internship postings and rejected a procurement internship in an IT department.
+Both accepted summaries passed the model's source check and appeared in the
+local preview. No Discord messages were sent.
+
+Review the previews before sending. The model produced awkward Finnish and
+presented a possible assignment as a definite duty. The same model checking
+its drafts can miss these errors. The sender takes the original link and any
+structured application deadline directly from stored feed data.
+
+The expanded collection trial on the same day produced 13 candidates. The
+model sometimes treated alternative technical skills as separate requirements.
+When the title contains a specific match for every group, the prompt now
+shows the matched alternatives. If a group matches only a very short term
+such as “IT”, it keeps the full criteria for checking the duties. In targeted
+retests, the model accepted an entry-level data scientist and rejected a
+procurement internship in an IT department. Two sample alerts also passed
+relevance checks and stayed summary-free. These samples cannot establish
+accuracy across other job descriptions.

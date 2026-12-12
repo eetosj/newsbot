@@ -16,6 +16,16 @@ class ContentKind(StrEnum):
     FULL_ARTICLE = "full_article"
     PARTIAL_ARTICLE = "partial_article"
     RESEARCH_ABSTRACT = "research_abstract"
+    JOB_POSTING = "job_posting"
+    JOB_ALERT = "job_alert"
+
+    @property
+    def is_job(self) -> bool:
+        return self in (self.JOB_POSTING, self.JOB_ALERT)
+
+    @property
+    def link_only(self) -> bool:
+        return self in (self.PARTIAL_ARTICLE, self.JOB_ALERT)
 
 
 @dataclass(frozen=True)
@@ -33,6 +43,7 @@ class Article:
     reevaluation_priority: bool = False
     content_kind: ContentKind = ContentKind.FULL_ARTICLE
     summary_omitted: bool = False
+    application_deadline: datetime | None = None
 
     @property
     def delivery_notice(self) -> str | None:
@@ -42,4 +53,8 @@ class Article:
             return "Full article text was not retrieved. Access may be restricted. No AI summary."
         if self.content_kind == ContentKind.RESEARCH_ABSTRACT:
             return "Abstract-based research preview; the full paper was not reviewed."
+        if self.content_kind == ContentKind.JOB_POSTING:
+            return "Based on the job feed. Check the original listing for details."
+        if self.content_kind == ContentKind.JOB_ALERT:
+            return "Title from a job alert. Check the listing for the posting date and requirements."
         return None

@@ -2,9 +2,9 @@
 
 import argparse
 import logging
+import os
 from dataclasses import asdict, replace
 
-from .collection import Collector
 from .config import load_config
 from .evaluation import Evaluator
 from .delivery import Delivery, DeliveryResult, DeliverySetupError, DiscordSettings, format_message
@@ -12,9 +12,11 @@ from .storage import ArticleStore
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Collect keyword-matching news and paper abstracts")
+    parser = argparse.ArgumentParser(description="Collect, evaluate or deliver news, papers and jobs")
     parser.add_argument("--config", default="config.example.json")
     parser.add_argument("--database", default="newsbot.sqlite3")
+    parser.add_argument("--jobs", action="store_true",
+                        help="Process only job postings (default: news and research only)")
     parser.add_argument("--limit-per-source", type=int, help="Optional limit for a short trial run")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--evaluate", action="store_true", help="Evaluate stored pending items instead of collecting")
@@ -39,7 +41,15 @@ def main() -> None:
                         datefmt="%H:%M:%S")
     try:
         config = None if args.deliver else load_config(args.config)
-        settings = DiscordSettings.from_environment() if args.deliver and not args.preview else None
+        if args.jobs and config is not None:
+            if not config.job_keywords:
+                raise ValueError("--jobs requires job_keywords")
+            has_jobs = any(s.kind == "job" and s.enabled for s in config.sources)
+            if not (args.evaluate or has_jobs or config.job_alerts_dir or os.environ.get("NEWSBOT_IMAP_HOST")):
+                raise ValueError("--jobs requires a job source, job_alerts_dir or IMAP")
+        settings = None
+        if args.deliver and not args.preview:
+            settings = DiscordSettings.from_environment(jobs=args.jobs)
         if args.model is not None:
             config = replace(config, ollama=replace(config.ollama, model=args.model))
     except (OSError, ValueError, TypeError) as error:
@@ -50,7 +60,7 @@ def main() -> None:
         if args.deliver:
             if args.preview:
                 result = DeliveryResult()
-                for article in store.ready()[:args.limit_items]:
+                for article in store.ready(jobs=args.jobs, limit=args.limit_items):
                     try:
                         print(format_message(article), end="\n\n")
                         result.examined += 1
@@ -61,14 +71,17 @@ def main() -> None:
                 result = Delivery(settings, store).deliver_ready(limit=args.limit_items)
             failed = result.errors > 0
         elif args.evaluate:
-            result = Evaluator(config, store).evaluate_pending(limit=args.limit_items)
+            result = Evaluator(config, store).evaluate_pending(limit=args.limit_items, jobs=args.jobs)
             failed = result.errors > 0
         else:
-            result = Collector(config, store).collect(limit_per_source=args.limit_per_source)
+            # Only collection needs feedparser and trafilatura.
+            from .collection import Collector
+
+            result = Collector(config, store).collect(limit_per_source=args.limit_per_source, jobs=args.jobs)
             failed = result.source_errors > 0
     operation = ("Preview" if args.preview else "Delivery" if args.deliver
                  else "Evaluation" if args.evaluate else "Collection")
-    logging.info("%s result: %s", operation, asdict(result))
+    logging.info("%s result (%s): %s", operation, "jobs" if args.jobs else "news", asdict(result))
     if failed:
         raise SystemExit(1)
 

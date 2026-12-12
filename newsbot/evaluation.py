@@ -34,14 +34,15 @@ class Evaluator:
         self.client = client if client is not None else OllamaClient(config.ollama)
 
     def evaluate_pending(self, *, now: datetime | None = None,
-                         limit: int | None = None) -> EvaluationResult:
+                         limit: int | None = None, jobs: bool = False) -> EvaluationResult:
         if limit is not None and limit < 1:
             raise ValueError("Evaluation limit must be positive")
         now = now or utc_now()
         result = EvaluationResult()
-        pending = self.store.pending(now=now)
-        if limit is not None:
-            pending = pending[:limit]
+        groups = self.config.job_keywords if jobs else self.config.keywords
+        if not groups:
+            raise ValueError("Configure job_keywords before evaluating jobs")
+        pending = self.store.pending(now=now, jobs=jobs, limit=limit)
         for article in pending:
             result.examined += 1
             cooldown_until = now + timedelta(hours=self.config.evaluation.rejection_cooldown_hours)
@@ -53,7 +54,7 @@ class Evaluator:
                 logger.info("Excluded %s: %s", article.url, reason)
                 continue
             try:
-                decision = self.client.evaluate(article, self.config.keywords)
+                decision = self.client.evaluate(article, groups)
                 summary = decision.summary
                 summary_omitted = False
                 if not decision.rejected and summary is not None:

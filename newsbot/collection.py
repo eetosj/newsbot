@@ -1,7 +1,8 @@
-"""One collection pass: feeds → article text/abstract → keywords → pending storage."""
+"""One collection pass: feeds → source text → keywords → pending storage."""
 
 import calendar
 import base64
+import imaplib
 import json
 import logging
 import math
@@ -11,9 +12,10 @@ import sys
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.errors import MessageError
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 from urllib.parse import urljoin, urlsplit, urlunsplit, parse_qsl, urlencode
 
 import feedparser
@@ -21,6 +23,8 @@ import trafilatura
 
 from .articles import Article, ContentKind
 from .config import CollectionConfig, FeedSource, HttpConfig, http_url
+from .job_boards import board_entries
+from .job_alerts import local_alerts, mailbox_alerts, parse_alert
 from .keywords import KeywordMatcher
 from .recency import exclusion_reason, utc_now
 from .storage import ArticleStore
@@ -135,7 +139,44 @@ class _TextParser(HTMLParser):
 def plain_text(html: str) -> str:
     parser = _TextParser()
     parser.feed(html)
+    parser.close()
     return " ".join("".join(parser.parts).split())
+
+
+def _job_content(entry, excerpt: str) -> str:
+    # Atom content and RSS content:encoded can contain more than the summary.
+    descriptions = [plain_text(part.get("value", "")) for part in entry.get("content", [])
+                    if part.get("type") in {"text/plain", "text/html", "application/xhtml+xml"}]
+    description = "\n".join(filter(None, descriptions))
+    if excerpt and excerpt not in description:
+        description = "\n".join(filter(None, (excerpt, description)))
+    location = ", ".join(plain_text(entry[key]) for key in ("tt_city", "tt_country")
+                         if entry.get(key))
+    return "\n".join(filter(None, [entry.get("job_location") or location, description]))
+
+
+def _entries(source: FeedSource, response: FetchResult) -> list:
+    if source.format != "feed":
+        return board_entries(response.body, source)
+    feed = feedparser.parse(response.body, response_headers={
+        "content-location": response.url, "content-type": response.content_type,
+    })
+    if not feed.version:
+        raise FetchError("Response is not a supported RSS/Atom feed")
+    if feed.bozo:
+        logger.warning("Feed %s has parsing issues: %s", source.name, feed.get("bozo_exception"))
+    return feed.entries
+
+
+def _publication_date(entry) -> datetime | None:
+    # An updated timestamp does not prove a new publication.
+    date = entry.get("published_parsed")
+    if date:
+        try:
+            return datetime.fromtimestamp(calendar.timegm(date), timezone.utc)
+        except (ValueError, OverflowError, OSError):
+            pass
+    return None
 
 
 def canonical_url(url: str) -> str:
@@ -195,6 +236,8 @@ class CollectionResult:
     unmatched: int = 0
     partial: int = 0
     abstracts: int = 0
+    jobs: int = 0
+    alerts: int = 0
     source_errors: int = 0
     date_excluded: int = 0
     deferred_for_reevaluation: bool = False
@@ -206,52 +249,89 @@ class Collector:
                  extract: Callable[[FetchResult], str | None] = extract_article):
         self.config = config
         self.store = store
-        self.matcher = KeywordMatcher(config.keywords)
         self.fetch = fetch or HttpFetcher(address_family=config.http.address_family)
         self.extract = extract
 
-    def collect(self, *, limit_per_source: int | None = None,
+    def collect(self, *, limit_per_source: int | None = None, jobs: bool = False,
                 now: datetime | None = None) -> CollectionResult:
         if limit_per_source is not None and limit_per_source < 1:
             raise ValueError("limit_per_source must be positive")
+        groups = self.config.job_keywords if jobs else self.config.keywords
+        if not groups:
+            raise ValueError("Configure job_keywords before collecting jobs")
+        matcher = KeywordMatcher(groups)
         result = CollectionResult()
         now = now or utc_now()
-        if any(item.reevaluation_priority for item in self.store.pending(now=now)):
-            # Evaluation will later drain these before new feeds are taken in.
+        first = self.store.pending(now=now, jobs=jobs, limit=1)
+        if first and first[0].reevaluation_priority:
             result.deferred_for_reevaluation = True
             logger.info("Collection deferred: priority reevaluations must be processed first")
             return result
         for source in self.config.sources:
-            if not source.enabled:
+            if not source.enabled or (source.kind == "job") != jobs:
                 continue
             started = time.monotonic()
             stored_before = result.stored
             logger.info("Reading feed %s: %s", source.name, source.url)
             try:
                 response = self.fetch(source.url)
-                feed = feedparser.parse(response.body, response_headers={
-                    "content-location": response.url, "content-type": response.content_type,
-                })
-                if not feed.version:
-                    raise FetchError("Response is not a supported RSS/Atom feed")
-                if feed.bozo:
-                    logger.warning("Feed %s has parsing issues: %s", source.name,
-                                   feed.get("bozo_exception"))
-                entries = feed.entries if limit_per_source is None else feed.entries[:limit_per_source]
-                logger.info("Feed %s: checking %d of %d items", source.name, len(entries), len(feed.entries))
+                available = _entries(source, response)
+                entries = available[:limit_per_source]
+                logger.info("Feed %s: checking %d of %d items", source.name, len(entries), len(available))
                 for entry in entries:
-                    self._collect_entry(source, entry, response.url, result, now)
+                    self._collect_entry(source, entry, response.url, result, now, matcher)
             except (FetchError, ValueError) as error:
                 result.source_errors += 1
                 logger.warning("Source %s failed: %s", source.name, error)
             logger.info("Feed %s finished in %.1fs; %d candidates stored", source.name,
                         time.monotonic() - started, result.stored - stored_before)
+        if jobs:
+            if self.config.job_alerts_dir:
+                self._collect_alerts(local_alerts(self.config.job_alerts_dir), "local", result,
+                                     matcher, now, limit_per_source)
+            self._collect_alerts(mailbox_alerts(now, self.config.evaluation.job_max_age_days),
+                                 "IMAP", result, matcher, now, limit_per_source)
         return result
 
+    def _collect_alerts(self, messages: Iterator[bytes], label: str, result: CollectionResult,
+                        matcher: KeywordMatcher, now: datetime, limit: int | None) -> None:
+        counts = {}
+        scanned = 0
+        try:
+            for raw in messages:
+                scanned += 1
+                try:
+                    items = parse_alert(raw)
+                except (ValueError, LookupError, MessageError, RecursionError):
+                    logger.warning("Skipping malformed %s alert", label)
+                    continue
+                for item in items:
+                    count = counts.get(item.source, 0)
+                    if limit is not None and count >= limit:
+                        continue
+                    counts[item.source] = count + 1
+                    result.discovered += 1
+                    if exclusion_reason(item.published_at, item.content_kind, self.config.evaluation, now=now):
+                        result.date_excluded += 1
+                        continue
+                    self._save(item, result, matcher)
+        except (OSError, ValueError, imaplib.IMAP4.error) as error:
+            result.source_errors += 1
+            # Server errors may include private mailbox or authentication data.
+            logger.warning("Could not read %s job alerts (%s)", label, type(error).__name__)
+        if scanned and not counts:
+            logger.warning("Found no direct job links in %d %s messages", scanned, label)
+        for provider, count in counts.items():
+            logger.info("Checked %d %s job alerts via %s", count, provider, label)
+
     def _collect_entry(self, source: FeedSource, entry, feed_url: str,
-                       result: CollectionResult, now: datetime) -> None:
+                       result: CollectionResult, now: datetime, matcher: KeywordMatcher) -> None:
         result.discovered += 1
-        url = canonical_url(urljoin(feed_url, entry.get("link", "")))
+        try:
+            url = canonical_url(urljoin(feed_url, entry.get("link", "")))
+        except ValueError:
+            logger.warning("Skipping malformed link from %s", source.name)
+            return
         title = plain_text(entry.get("title", ""))
         if not entry.get("link") or not title or not http_url(url):
             logger.warning("Skipping malformed item from %s", source.name)
@@ -259,30 +339,42 @@ class Collector:
         if self.store.get(url) is not None:
             result.duplicates += 1
             return
-        # Publication date only: an updated timestamp does not prove a new item.
-        date = entry.get("published_parsed")
-        published_at = None
-        if date:
-            try:
-                published_at = datetime.fromtimestamp(calendar.timegm(date), timezone.utc)
-            except (ValueError, OverflowError, OSError):
-                pass
-        initial_kind = (ContentKind.RESEARCH_ABSTRACT if source.kind == "research"
-                        else ContentKind.FULL_ARTICLE)
-        reason = exclusion_reason(published_at, initial_kind, self.config.evaluation, now=now)
+        published_at = _publication_date(entry)
+        kind = {"news": ContentKind.FULL_ARTICLE, "research": ContentKind.RESEARCH_ABSTRACT,
+                "job": ContentKind.JOB_POSTING}[source.kind]
+        reason = exclusion_reason(published_at, kind, self.config.evaluation, now=now)
         if reason:
             result.date_excluded += 1
             logger.debug("Excluded %s: %s", url, reason)
             return
         excerpt = plain_text(entry.get("summary", ""))
-        if source.kind == "research":
+        deadline = None
+        if kind == ContentKind.JOB_POSTING:
+            if source.format != "feed":
+                deadline = entry.get("application_deadline")
+            # Kuntarekry and Valtiolle publish a timezone-aware application cutoff.
+            if entry.get("kr_enddate"):
+                try:
+                    deadline = datetime.strptime(entry["kr_enddate"], "%Y-%m-%d %H:%M:%S %z")
+                except ValueError:
+                    logger.warning("Skipping job with invalid application deadline: %s", url)
+                    result.date_excluded += 1
+                    return
+            if deadline and deadline <= now:
+                result.date_excluded += 1
+                return
+            country = entry.get("tt_country")
+            if source.country and country and country.casefold() != source.country.strip().casefold():
+                result.unmatched += 1
+                return
+            content = _job_content(entry, excerpt)
+        elif kind == ContentKind.RESEARCH_ABSTRACT:
             # Current arXiv RSS descriptions prefix the abstract with metadata.
             abstract = re.split(r"\bAbstract:\s*", excerpt, maxsplit=1)
             content = abstract[-1].strip()
             if not content:
                 logger.warning("Skipping research item without an abstract: %s", url)
                 return
-            kind = ContentKind.RESEARCH_ABSTRACT
         else:
             try:
                 content = self.extract(self.fetch(url))
@@ -291,14 +383,23 @@ class Collector:
                 content = None
             kind = ContentKind.FULL_ARTICLE if content else ContentKind.PARTIAL_ARTICLE
             content = content or excerpt
-        if not self.matcher.match(f"{title}\n{content}"):
+        item = Article(url=url, title=title, source=source.name, content=content,
+                       published_at=published_at, content_kind=kind, application_deadline=deadline)
+        self._save(item, result, matcher)
+
+    def _save(self, item: Article, result: CollectionResult, matcher: KeywordMatcher) -> None:
+        kind = item.content_kind
+        matches = matcher.match(f"{item.title}\n{item.content}")
+        required = len(self.config.job_keywords) if kind.is_job else 1
+        if len(matches) < required or (kind.is_job and self.config.job_title_groups
+                and not set(self.config.job_title_groups).issubset(matcher.match(item.title))):
             result.unmatched += 1
             return
-        item = Article(url=url, title=title, source=source.name, content=content,
-                       published_at=published_at, content_kind=kind)
         if self.store.add(item):
             result.stored += 1
             result.partial += int(kind == ContentKind.PARTIAL_ARTICLE)
             result.abstracts += int(kind == ContentKind.RESEARCH_ABSTRACT)
+            result.jobs += int(kind.is_job)
+            result.alerts += int(kind == ContentKind.JOB_ALERT)
         else:
             result.duplicates += 1
